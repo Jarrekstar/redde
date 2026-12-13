@@ -904,6 +904,14 @@ def _slash(raw_args: str = "") -> str:
         # fork: where they are, by which source, and errands waiting on a place (places.py).
         from . import places
         return places.slash(calls.caller(_home())[1], words[1:])
+    if words[:1] == ["import-frog"]:
+        # fork: the one-off import from Mr. Frog's database (importfrog.py).
+        from . import importfrog
+        return importfrog.slash(calls.caller(_home())[1], words[1:])
+    if words[:1] == ["fork"]:
+        # fork: how each fork part is doing, and the "Update plugin" warning (status.py).
+        from . import status
+        return status.slash(calls.caller(_home())[1], words[1:])
     if words[:1] == ["people"]:
         # fork: the people kept, their dates and who's gone quiet (people.py).
         from . import people

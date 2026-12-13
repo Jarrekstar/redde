@@ -15,7 +15,7 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 | R3 watches + recipes | done | #5 |
 | R4 sources (home, car, feeds, rules) | done | #6, #7, #8 |
 | R5 mind + people + redact + model slots | done | #9, #10, #11 |
-| R6 briefings, import, status, cut-over | R6a (wrap-up) in review | |
+| R6 briefings, import, status, cut-over | R6a done; R6b+c (status, import) in review | #12 |
 
 ## How to work here
 
@@ -147,15 +147,28 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
   one final "Health: " line. Nothing wrong → no health line (no daily noise).
 - Morning side: errands + people + sensed already in `mind.run_note` (R5c).
 
+## Status + import (R6b, R6c)
+
+- `status.py`: `/redde-push fork` → JSON: version, gate (on, budget, rang/quiet/fail-open/judged
+  today, judge on/off), home sources + stale, location (provider, age), rules, home routines,
+  people; each part fails alone. Plus the warning: in-app "Update plugin" drops the fork.
+  (Upstream `/redde-push status` is an app protocol word: left alone.)
+- `importfrog.py`: `/redde-push import-frog <frog.db>` (dry run) / `... write`. Known+key people
+  (dates, aliases, emails, contact days) → people.json; open facts → facts.json; open errands →
+  list "Errands (from Mr. Frog)" ("title (at place)"; re-place with redde_errand); open watches →
+  list "Watches to set up again (from Mr. Frog)". Idempotent. Promises stay (Follow-Through rereads mail).
+
 ## Next
 
-- R6b: `status.py` (`/redde-push status`: fork modules' health in one answer + warning that
-  Redde's in-app "Update plugin" replaces the fork). R6c: Frog db import (people + CRM dates →
-  people.json, open errands → lists, watches). R6d: replay/eval in CI (Spar replay exists; add gate
-  + judge routing fixtures). Then host cut-over (Zoltan).
+- R6d: eval set (Frog's `eval/judge_cases.jsonl` + gate cases) + `scripts/fork-eval.py` to run the
+  judge against the real helper model on the host; CI checks the set and the scoring.
+- Cut-over (Zoltan, host): install fork (`hermes plugins install Jarrekstar/redde/...`), pair the
+  phone in Redde, `/redde-push import-frog <frog.db>` then `write`, set `auxiliary.redde_judge`,
+  MQTT_* + HASS_* in .env, turn off `conduit_push` + Frog v3. Then delete `plugin/mr-frog/` in mr-frog.
 
 ## Log
 
+- 2026-12-13: R6b+c: status.py, importfrog.py + tests. R6a merged (#12).
 - 2026-12-13: R6a: briefings.py, tests/test_briefings.py. R5c merged (#11).
 - 2026-12-13: R5c: mind.py (idea-run context + Frog rules), tests/test_mind.py.
 - 2026-12-13: R5b: people.py, redde_person, tests/test_people.py. R5a merged (#9).
