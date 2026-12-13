@@ -724,6 +724,15 @@ class Routines:
                             watches.found_something(home, str(job["id"]))
                         # Opened URGENT: (1.57.0): with a sound, the word left off.
                         loud, words = watches.urgent(words) if not failed else (False, words)
+                        # fork: its hard requirements, in code (watchrules.py): withheld, or quiet when unconfirmed.
+                        held = ""
+                        if not failed:
+                            from . import watchrules
+                            route, words, held = watchrules.check(self.stores.root, watches.watch_id(name) or "", words,
+                                                                  watches.title(name))
+                            if route == "hold":
+                                continue
+                            loud = loud and route == "send"
                         # A watch on email where the agent can't read any (Redde 2.4's templates):
                         # said once, as such, and the watch paused until there is a way.
                         blind = not failed and watches.no_email(words)
@@ -732,6 +741,8 @@ class Routines:
                         made = core.watch_note(profile, self.stores.name(home, profile), watches.title(name),
                                                watches.NO_EMAIL_SAID if blind else words,
                                                watches.watch_id(name) or "", failed=failed, why="noemail" if blind else "")
+                        if held:   # fork: unconfirmed requirement: quiet in the deck
+                            made["z"] = "drawer"
                         outgoing.append((profile, core.marked(made) if loud and not blind else made))
                         continue
                     if aiming:

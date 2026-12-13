@@ -239,6 +239,9 @@ DESCRIPTION = (
     "schedule with your tools, for a number of days, then stops; they see and stop it in Redde's Watches.")
 WHAT = ("What to look at and what counts as a change, as a note to yourself (\"the reply from Ana in my inbox, "
         "subject 'Lease'; tell me when it comes\").")
+#: fork (watchrules.py): hard requirements, in their words.
+MUST = ("Only what they made a must, as \"field: value\" in their words (\"municipality: Tárnok\", \"doors: 2\"); "
+        "a find that doesn't meet one never reaches them.")
 _LET_ME_KNOW = re.compile(r"\b(?:let me know|tell me|notify me|ping me|alert me)\b.{0,40}\b(?:when|if|once|as soon as)\b"
                           r"|\bkeep an eye on\b|\bwatch (?:for|out for)\b|\bkeep (?:me )?posted\b", re.IGNORECASE)
 NOTE = (f"[Redde: if they want to hear when something happens, set a watch with {TOOL} (find it with tool_search "
@@ -326,7 +329,7 @@ def set_up(home: Path, what: str, every: str = "1h", days=7, make=None, store=No
         make(*args, **kwargs)
     who = " Watcher keeps it." if target != Path(home) else ""
     return {"set": f"Watching for {days} day{'s' if days != 1 else ''}; they'll hear only when it changes, and can stop it "
-                   f"in Redde's Watches.{who} Tell them in a few words."}
+                   f"in Redde's Watches.{who} Tell them in a few words.", "watch": watch}   # fork: its id (watchrules.py)
 
 
 def ask_note(home: Path, store_in, message, platform: str = "") -> str | None:
@@ -363,12 +366,24 @@ def register(ctx, home_of, store_in) -> None:
 
     def handle(args, **kwargs) -> str:
         args = args if isinstance(args, dict) else {}
-        return json.dumps(set_up(Path(home_of()), args.get("what"), args.get("every") or "1h", args.get("days") or 7))
+        # fork: hard requirements and revisions (watchrules.py): `must`, and `watch` to change one's.
+        from . import watchrules
+        from .calls import caller
+        root = caller(Path(home_of()))[1]
+        if args.get("watch") and not args.get("what"):
+            return json.dumps({"changed": watchrules.set_must(root, str(args["watch"]), args.get("must"))})
+        said = set_up(Path(home_of()), args.get("what"), args.get("every") or "1h", args.get("days") or 7)
+        if said.get("watch") and args.get("must"):
+            said["must"] = watchrules.set_must(root, said["watch"], args.get("must"))["must"]
+        return json.dumps(said)
 
     schema = {"name": TOOL, "description": DESCRIPTION,
               "parameters": {"type": "object",
                              "properties": {"what": {"type": "string", "description": WHAT},
                                             "every": {"type": "string", "enum": list(EVERY)},
-                                            "days": {"type": "integer"}},
-                             "required": ["what"]}}
+                                            "days": {"type": "integer"},
+                                            # fork: watchrules.py
+                                            "must": {"type": "array", "items": {"type": "string"}, "description": MUST},
+                                            "watch": {"type": "string", "description": "A watch's id, to change its must"}},
+                             "required": []}}
     ctx.register_tool(name=TOOL, toolset=TOOLSET, schema=schema, handler=handle, check_fn=offered, emoji="👀")

@@ -11,8 +11,8 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 |---|---|---|
 | R0 fork + CI | done | #1 |
 | R1 gate + trace + budget | done | #2, #3 |
-| R2 places + errands | in review | |
-| R3 watches + recipes | not started | |
+| R2 places + errands | done | #4 |
+| R3 watches + recipes | in review | |
 | R4 sources (home, car, feeds, rules) | not started | |
 | R5 mind + people + redact + model slots | not started | |
 | R6 briefings, import, status, cut-over | not started | |
@@ -60,18 +60,29 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 - Area history hourly (Nominatim reverse) → `places.towns()` for recipes.
 - Car fixes: `places.offer(home, "tesla", ...)` (R4 `car.py`).
 
+## Watches + recipes (R3)
+
+- `keep_an_eye_on` `must` ("field: value" in his words) → `watchrules.py` sidecar
+  `watch-rules.json` by watch id, with revision. Run's turn note: requirements + recipe + ask for a
+  `FACTS:` line. `routines.look`: FACTS checked in code: other value → held (receipt), unknown →
+  quiet with "couldn't confirm", stale revision → held.
+- Recipes = watch templates (exact_item, family_outing); family outing searches `places.towns()`.
+- Frog's `public_web.py` + plugin-run recipe runner dropped: Redde watches run on the agent's own
+  tools (search, browser), which is equal or better; code keeps only the hard gate.
+- Frog's rubric LLM judge: moved to R5 (mind ideas), since watch finds are asked-for (never judged).
+
 ## Next
 
 
-- R3: watches with constraints/expiry/revision (sidecar store keyed by the watch's job id, hard
-  gate before a find is sent in `routines.look`), `recipes.py` (watch templates; towns from
-  `places.towns()` + facts, never asked), `public_web.py`. Port from mr-frog `frog/watches.py`,
-  `frog/recipes.py`, `frog/recipes.yaml`, `frog/public_web.py`. LLM rubric judge here (helper model
-  via `agent.auxiliary_client.call_llm`, as mail.py does).
+- R4: `home.py` (HA states → household routines/offers through the gate, host health), `car.py`
+  (TeslaMate MQTT or HA Tesla entities → `places.offer(home, "tesla", ...)`), `feeds.py` (webhook,
+  RSS), `rules.py` + rules (parcel locker etc.) emitting idea candidates into `ideas.offer`. Port from
+  mr-frog `frog/connectors/*`, `frog/rules/*`, `frog/rules.yaml`, `frog/household/`.
 
 ## Log
 
-- 2026-12-13: R2: places.py, redde_errand, tests/test_places.py (16 incl. Spar replay).
+- 2026-12-13: R3: watchrules.py, recipes.py, tests/test_watchrules.py.
+- 2026-12-13: R2 (#4): places.py, redde_errand, tests/test_places.py (16 incl. Spar replay).
 - 2026-12-13: R1b (#3): learning, wishes, redde_why/redde_wish, save receipts, Gone Quiet gated (19 gate tests).
 - 2026-12-13: R1a (#2): gate.py, trace.py, tests/test_gate.py (10 tests).
 - 2026-12-13: R0 opened. `test_device...test_filters_mirror_tool_promises` hangs: skipped in fork-tests.py. Upstream main 3c0c733 has 2 failing mail tests (listed in fork-tests.py).
