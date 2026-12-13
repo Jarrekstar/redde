@@ -603,6 +603,14 @@ class Routines:
             except Exception:
                 log.debug("redde-push: follow-through failed", exc_info=True)
             try:
+                # fork: where they are, area history, errands at a place (places.py).
+                with self.store.rooms_lock("places") as mine:
+                    if mine and self.store.devices:
+                        from . import places
+                        places.look(self.stores.root, self.store)
+            except Exception:
+                log.debug("redde-push: places failed", exc_info=True)
+            try:
                 # Leave-By Alerts' traffic re-checks whose time has come (leave.py).
                 leave.send_due(self.store, self.send)
             except Exception:

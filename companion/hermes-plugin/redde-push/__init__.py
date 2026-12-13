@@ -541,6 +541,12 @@ def _on_turn(session_id: str = "", platform: str = "", turn_id: str = "", user_m
         notes.append(keys.turn_note(_home()))
     except Exception:
         log.debug("redde-push: key note failed", exc_info=True)
+    try:
+        # fork: arrived at one of Redde's Places: the open errands for it (places.py).
+        from . import places
+        notes.append(places.crossing(calls.caller(_home())[1], user_message))
+    except Exception:
+        log.debug("redde-push: errand note failed", exc_info=True)
     notes = [n for n in notes if n]
     return {"context": "\n".join(notes)} if notes else None
 
@@ -875,6 +881,10 @@ def _slash(raw_args: str = "") -> str:
         # fork: the gate (gate.py): `gate`, `gate on|off`.
         from . import gate
         return gate.slash(calls.caller(_home())[1], words[1:])
+    if words[:1] == ["places"]:
+        # fork: where they are, by which source, and errands waiting on a place (places.py).
+        from . import places
+        return places.slash(calls.caller(_home())[1], words[1:])
     if words[:1] == ["why"]:
         # fork: the gate's receipts (trace.py): `why [words]`.
         from . import trace
@@ -1322,6 +1332,9 @@ def register(ctx) -> None:
     # fork: redde_why and redde_wish (gate.py).
     from . import gate
     gate.register(ctx, _home)
+    # fork: redde_errand (places.py): errands at a place, on their lists.
+    from . import places
+    places.register(ctx, _home)
     # Lists (lists.py): to-do lists and the like, a tile each on the phone's Today row.
     lists.register(ctx, _home)
     # Email (mail.py): redde_mail while an account is set up, and one way to send.
