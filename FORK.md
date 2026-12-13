@@ -1,0 +1,49 @@
+# Jarrekstar/redde fork
+
+Personal fork of [goosehouse-llc/redde](https://github.com/goosehouse-llc/redde) (FSL-1.1-MIT:
+personal use only, no hosted service for others). It carries Mr. Frog's features into the
+`redde-push` Hermes plugin (`companion/hermes-plugin/redde-push`), built into Redde's own modules.
+The iOS/Mac app is never changed: the stock App Store Redde is used. Plan:
+[mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/blob/main/docs/redde-port-plan.md).
+Progress, for whoever continues the work: [docs/fork-progress.md](docs/fork-progress.md).
+
+## Rules (Zoltán, 2026-12-13)
+
+- No duplicated features. Every Mr. Frog feature Redde lacks is carried over, native to Redde's
+  structure (no `frog/` folder, no adapter). Where Redde's version is weaker, Redde's is upgraded
+  to Frog's level or better.
+- No foot guns, never cripple a Redde feature: asked-for and dated notes are never gated; gated
+  cards go quiet to the deck, never lost; the gate fails open and has a kill switch.
+- Small PRs into `main`, merged on green `fork-gate`.
+
+## Install on the host
+
+```
+hermes plugins install Jarrekstar/redde/companion/hermes-plugin/redde-push --enable
+```
+
+Never use Redde's in-app "Update plugin": it installs goosehouse's build and drops the fork's work.
+
+## Upstream sync
+
+GitHub "Sync fork" or `git fetch upstream && git merge upstream/main`, then
+`python3 scripts/fork-tests.py`. Keep upstream's plugin version number (the app compares it); the
+changelog's top line says it is the fork.
+
+## Where the fork touches upstream files
+
+New features live in new modules upstream never touches. Edits inside upstream files are small,
+marked `# fork:` and listed here, so a merge conflict is easy to place.
+
+| File | What |
+|---|---|
+| `.github/workflows/cla.yml` | CLA bot runs only in goosehouse-llc/redde |
+
+Fork-only files: `FORK.md`, `docs/fork-progress.md`, `.github/workflows/fork-ci.yml`,
+`scripts/fork-tests.py`.
+
+## CI
+
+`.github/workflows/fork-ci.yml` runs every plugin test with `scripts/fork-tests.py`, which allows
+the failures upstream main already has (listed in the script with why) and fails on any other.
+Targeted run: `python3 scripts/fork-tests.py -p 'test_ideas.py'`.

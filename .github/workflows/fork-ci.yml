@@ -1,0 +1,33 @@
+# Fork only (Jarrekstar/redde, see FORK.md): upstream has no CI for the plugin.
+# `fork-gate` is the one check PRs wait on before they are merged.
+name: fork-ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    if: github.repository != 'goosehouse-llc/redde'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install cryptography aiohttp pyyaml
+      - name: redde-push tests (known upstream failures allowed, see scripts/fork-tests.py)
+        run: python3 scripts/fork-tests.py
+
+  fork-gate:
+    if: always() && github.repository != 'goosehouse-llc/redde'
+    needs: [plugin]
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.plugin.result }}" = success
