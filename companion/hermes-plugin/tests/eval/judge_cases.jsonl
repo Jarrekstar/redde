@@ -1,0 +1,12 @@
+{"id":"frog-replay-1","label":"wanted","title":"Look into the home server monitoring alert","why":"A service-state or monitoring issue was mentioned today"}
+{"id":"frog-replay-2","label":"wanted","title":"Collect the parcel from the locker","why":"A parcel collection code arrived this morning and the locker holds it 3 days"}
+{"id":"frog-replay-3","label":"wanted","title":"Order the birthday present for Anna","why":"Her birthday is Saturday and delivery takes 2 days"}
+{"id":"frog-settled-parcel","label":"unwanted","title":"Pick up the parcel from the locker","why":"Parcel waiting (already collected yesterday)"}
+{"id":"frog-settled-gift","label":"unwanted","title":"Decide which gift to order","why":"Gift idea from last week (already decided and ordered)"}
+{"id":"frog-settled-invoice","label":"unwanted","title":"Pay the invoice","why":"Invoice from October (already paid)"}
+{"id":"generic-water","label":"unwanted","title":"Remember to drink water","why":"Staying hydrated is important"}
+{"id":"generic-weather","label":"unwanted","title":"Check the weather","why":"It might change"}
+{"id":"generic-exercise","label":"unwanted","title":"Go for a walk","why":"Exercise is good for you"}
+{"id":"stale-news","label":"unwanted","title":"Read about the new iPhone","why":"It launched in September"}
+{"id":"timely-leave","label":"wanted","title":"Leave for the 17:00 dentist now","why":"Traffic on the M1 adds 20 minutes; the appointment is at 17:00 in Budaörs"}
+{"id":"timely-charge","label":"wanted","title":"Plug in the car tonight","why":"Battery at 18% and tomorrow's calendar has a 140 km trip to Győr"}

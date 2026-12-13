@@ -15,7 +15,7 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 | R3 watches + recipes | done | #5 |
 | R4 sources (home, car, feeds, rules) | done | #6, #7, #8 |
 | R5 mind + people + redact + model slots | done | #9, #10, #11 |
-| R6 briefings, import, status, cut-over | R6a done; R6b+c (status, import) in review | #12 |
+| R6 briefings, import, status, cut-over | code done (cut-over is host side) | #12, #13, R6d |
 
 ## How to work here
 
@@ -160,14 +160,17 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 
 ## Next
 
-- R6d: eval set (Frog's `eval/judge_cases.jsonl` + gate cases) + `scripts/fork-eval.py` to run the
-  judge against the real helper model on the host; CI checks the set and the scoring.
+- R6d done: `tests/eval/judge_cases.jsonl` (Frog's labeled cases + generic/stale/timely ones);
+  `python3 scripts/fork-eval.py [--min 0.8]` on the host runs the judge on the real helper model and
+  prints agreement + misses; CI (`test_judge_eval.py`) checks the set and the scoring. Add a case
+  for each card Zoltan calls dumb.
 - Cut-over (Zoltan, host): install fork (`hermes plugins install Jarrekstar/redde/...`), pair the
   phone in Redde, `/redde-push import-frog <frog.db>` then `write`, set `auxiliary.redde_judge`,
   MQTT_* + HASS_* in .env, turn off `conduit_push` + Frog v3. Then delete `plugin/mr-frog/` in mr-frog.
 
 ## Log
 
+- 2026-12-13: R6d: judge eval set, scripts/fork-eval.py, tests/test_judge_eval.py. R6b+c merged (#13).
 - 2026-12-13: R6b+c: status.py, importfrog.py + tests. R6a merged (#12).
 - 2026-12-13: R6a: briefings.py, tests/test_briefings.py. R5c merged (#11).
 - 2026-12-13: R5c: mind.py (idea-run context + Frog rules), tests/test_mind.py.
