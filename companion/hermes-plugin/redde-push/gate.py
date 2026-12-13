@@ -276,6 +276,9 @@ def screen(home: Path, made: dict, kinds: list[str] | None = None, source: str =
         return trace.write(home, {**base, "route": "pass", "code": "now", "gated": False})
     if any(k in proactive.SOON for k in kinds):
         return trace.write(home, {**base, "route": "pass", "code": "asked", "gated": False})
+    if "quiet" in kinds:   # (a rule's "screen" or "digest" card: to the deck, never rung)
+        made["z"] = "drawer"
+        return trace.write(home, {**base, "route": "quiet", "code": "screen", "gated": False})
     allowed, spent = budget(home), used(home, now)
     counts = {"budget": allowed, "used": spent, "gated": True}
     if made.get("z") == "drawer":   # (Redde's own: this agent's last sets left alone)

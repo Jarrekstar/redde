@@ -888,6 +888,10 @@ def _slash(raw_args: str = "") -> str:
         # fork: where they are, by which source, and errands waiting on a place (places.py).
         from . import places
         return places.slash(calls.caller(_home())[1], words[1:])
+    if words[:1] == ["rules"]:
+        # fork: the home's rules, how often each fired (rules.py).
+        from . import rules
+        return rules.slash(calls.caller(_home())[1], words[1:])
     if words[:1] == ["why"]:
         # fork: the gate's receipts (trace.py): `why [words]`.
         from . import trace

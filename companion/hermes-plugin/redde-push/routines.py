@@ -606,7 +606,8 @@ class Routines:
                 # fork: where they are, area history, errands at a place (places.py).
                 with self.store.rooms_lock("places") as mine:
                     if mine and self.store.devices:
-                        from . import places
+                        from . import places, rules
+                        rules.look(self.stores.root, self.store)   # (senses the home, HA read shared with places)
                         places.look(self.stores.root, self.store)
             except Exception:
                 log.debug("redde-push: places failed", exc_info=True)

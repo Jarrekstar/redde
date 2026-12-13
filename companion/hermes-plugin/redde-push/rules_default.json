@@ -1,0 +1,706 @@
+[
+ {
+  "id": "bedroom_window_open_cold",
+  "note": "A window left open at 0 °C costs more than a sentence.",
+  "when": {
+   "all": [
+    {
+     "fact": "ha:binary_sensor.bedroom_window_contact",
+     "is": "on",
+     "for": "10m",
+     "max_hold": "24h"
+    },
+    {
+     "fact": "ha:weather.home",
+     "attr": "temperature",
+     "below": 8
+    }
+   ]
+  },
+  "then": {
+   "subject": "home:window:bedroom:{date}",
+   "until_clear": true,
+   "title": "Bedroom window open, {ha:weather.home#temperature}°C outside",
+   "detail": "Open for 10+ minutes.",
+   "actionable": true,
+   "level": "urgent",
+   "kind": "home"
+  }
+ },
+ {
+  "id": "window_open_heat_on",
+  "note": "Window open while the heater is set high. Was an auto-action, now a button.",
+  "when": {
+   "all": [
+    {
+     "fact": "ha:binary_sensor.bedroom_window_contact",
+     "is": "on",
+     "for": "15m",
+     "max_hold": "24h"
+    },
+    {
+     "fact": "ha:weather.home",
+     "attr": "temperature",
+     "below": 10
+    },
+    {
+     "fact": "ha:climate.heater",
+     "attr": "temperature",
+     "above": 16
+    }
+   ]
+  },
+  "then": {
+   "subject": "home:window-heat:{date}",
+   "until_clear": true,
+   "title": "Bedroom window open, heater set to {ha:climate.heater#temperature}°C",
+   "detail": "{ha:weather.home#temperature}°C outside.",
+   "kind": "home",
+   "actions": [
+    {
+     "label": "Heater to 16°C",
+     "tool": "ha_call_service",
+     "args": {
+      "service": "climate.set_temperature",
+      "targets": "climate.heater",
+      "temperature": 16
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "garage_open_long",
+  "note": "Garage door held open, worth saying once, quietly.",
+  "when": {
+   "fact": "ha:binary_sensor.garage_door",
+   "is": "on",
+   "for": "20m",
+   "max_hold": "24h"
+  },
+  "then": {
+   "subject": "home:garage-open:{date}",
+   "until_clear": true,
+   "title": "Garage open for 20 minutes",
+   "hint": "screen",
+   "kind": "home",
+   "actions": [
+    {
+     "label": "Close it",
+     "tool": "ha_call_service",
+     "args": {
+      "service": "cover.close_cover",
+      "targets": "cover.garage"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "main_gate_open_long",
+  "note": "Gate left open is a real risk with small kids and a dog.",
+  "when": {
+   "fact": "ha:binary_sensor.main_gate_contact",
+   "is": "on",
+   "for": "30m",
+   "max_hold": "24h"
+  },
+  "then": {
+   "subject": "home:gate-open:{date}",
+   "until_clear": true,
+   "title": "Main gate open for half an hour",
+   "level": "urgent",
+   "kind": "home",
+   "actions": [
+    {
+     "label": "Close it",
+     "tool": "ha_call_service",
+     "args": {
+      "service": "cover.close_cover",
+      "targets": "cover.main_gate"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "opening_at_night",
+  "note": "ha_signals - the gate, garage or alarm moved in quiet hours (22:00-06:30).",
+  "when": {
+   "all": [
+    {
+     "time": {
+      "between": [
+       "22:00",
+       "06:30"
+      ]
+     }
+    },
+    {
+     "any": [
+      {
+       "fact": "ha:binary_sensor.main_gate_contact",
+       "changed_to": "on",
+       "within": "5m"
+      },
+      {
+       "fact": "ha:binary_sensor.garage_door",
+       "changed_to": "on",
+       "within": "5m"
+      },
+      {
+       "fact": "ha:alarm_control_panel.alarmo",
+       "changed_to": "triggered",
+       "within": "5m"
+      }
+     ]
+    }
+   ]
+  },
+  "then": {
+   "subject": "home:night-opening:{date}:{time}",
+   "title": "{names} moved at {time}",
+   "detail": "In the quiet hours.",
+   "actionable": true,
+   "level": "urgent",
+   "kind": "security"
+  }
+ },
+ {
+  "id": "empty_house_alarm_off",
+  "note": "Nobody home and the alarm still disarmed.",
+  "when": {
+   "all": [
+    {
+     "fact": "ha:house.occupied",
+     "is": false,
+     "for": "10m"
+    },
+    {
+     "fact": "ha:alarm_control_panel.alarmo",
+     "is": "disarmed"
+    }
+   ]
+  },
+  "then": {
+   "subject": "home:alarm-off:{date}",
+   "until_clear": true,
+   "title": "Nobody home, alarm still off",
+   "kind": "security",
+   "actions": [
+    {
+     "label": "Arm away",
+     "tool": "ha_call_service",
+     "args": {
+      "service": "alarm_control_panel.alarm_arm_away",
+      "targets": "alarm_control_panel.alarmo"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "lights_left_away",
+  "note": "ha_watcher + reactions lights_off_empty.",
+  "when": {
+   "all": [
+    {
+     "fact": "ha:house.occupied",
+     "is": false,
+     "for": "10m"
+    },
+    {
+     "any_fact": {
+      "match": "ha:light.*",
+      "is": "on"
+     }
+    }
+   ]
+  },
+  "then": {
+   "subject": "home:lights:{date}",
+   "until_clear": true,
+   "title": "{count} lights on, nobody home",
+   "detail": "{names}",
+   "kind": "home",
+   "actions": [
+    {
+     "label": "Turn off",
+     "tool": "ha_call_service",
+     "args": {
+      "service": "light.turn_off",
+      "targets": "{matched}"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "doors_open_away",
+  "note": "ha_watcher - a door or window open 10 min with nobody home.",
+  "when": {
+   "all": [
+    {
+     "fact": "ha:house.occupied",
+     "is": false
+    },
+    {
+     "any_fact": {
+      "match": "ha:binary_sensor.*",
+      "is": "on",
+      "attr_in": {
+       "device_class": [
+        "door",
+        "window",
+        "garage_door",
+        "opening"
+       ]
+      },
+      "for": "10m",
+      "max_hold": "24h"
+     }
+    }
+   ]
+  },
+  "unless": [
+   {
+    "said_within": "3h"
+   }
+  ],
+  "then": {
+   "subject": "home:open-away:{date}",
+   "until_clear": true,
+   "title": "Nobody home and {names} open",
+   "actionable": true,
+   "level": "urgent",
+   "kind": "security"
+  }
+ },
+ {
+  "id": "gate_opened_empty",
+  "note": "ha_watcher - the gate opened while nobody is home.",
+  "when": {
+   "all": [
+    {
+     "fact": "ha:house.occupied",
+     "is": false
+    },
+    {
+     "fact": "ha:binary_sensor.main_gate_contact",
+     "changed_to": "on",
+     "within": "5m"
+    }
+   ]
+  },
+  "then": {
+   "subject": "home:gate-empty:{date}:{time}",
+   "title": "Main gate opened, nobody home",
+   "actionable": true,
+   "level": "urgent",
+   "kind": "security"
+  }
+ },
+ {
+  "id": "gate_open_both_home",
+  "note": "Was an auto-close after an alert. Now a button.",
+  "when": {
+   "all": [
+    {
+     "fact": "ha:binary_sensor.main_gate_contact",
+     "is": "on",
+     "for": "45m",
+     "max_hold": "24h"
+    },
+    {
+     "fact": "ha:house.occupied",
+     "is": true
+    }
+   ]
+  },
+  "then": {
+   "subject": "home:gate-home:{date}",
+   "until_clear": true,
+   "title": "Gate open for 45 minutes",
+   "hint": "screen",
+   "kind": "home",
+   "actions": [
+    {
+     "label": "Close it",
+     "tool": "ha_call_service",
+     "args": {
+      "service": "cover.close_cover",
+      "targets": "cover.main_gate"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "arm_on_empty",
+  "note": "Was an auto-arm. Both away, openings closed, alarm off. Now a button.",
+  "when": {
+   "all": [
+    {
+     "fact": "ha:house.occupied",
+     "is": false,
+     "for": "10m"
+    },
+    {
+     "fact": "ha:binary_sensor.bedroom_window_contact",
+     "is": "off"
+    },
+    {
+     "fact": "ha:binary_sensor.main_gate_contact",
+     "is": "off"
+    },
+    {
+     "fact": "ha:binary_sensor.garage_door",
+     "is": "off"
+    },
+    {
+     "fact": "ha:alarm_control_panel.alarmo",
+     "is": "disarmed"
+    }
+   ]
+  },
+  "unless": [
+   {
+    "said_within": "6h"
+   }
+  ],
+  "then": {
+   "subject": "home:arm-empty:{date}",
+   "until_clear": true,
+   "title": "All closed, nobody home, alarm off",
+   "hint": "screen",
+   "kind": "security",
+   "actions": [
+    {
+     "label": "Arm away",
+     "tool": "ha_call_service",
+     "args": {
+      "service": "alarm_control_panel.alarm_arm_away",
+      "targets": "alarm_control_panel.alarmo"
+     }
+    }
+   ]
+  }
+ },
+ {
+  "id": "frost_morning",
+  "when": {
+   "all": [
+    {
+     "time": {
+      "between": [
+       "06:00",
+       "08:00"
+      ]
+     }
+    },
+    {
+     "day": {
+      "weekday": true
+     }
+    },
+    {
+     "fact": "ha:weather.today_min",
+     "below": 0
+    },
+    {
+     "fact": "ha:weather.precip_next_3h_mm",
+     "below": 0.5
+    }
+   ]
+  },
+  "then": {
+   "subject": "weather:frost:{date}",
+   "title": "Frost this morning, low {ha:weather.today_min}°C",
+   "detail": "Allow time to scrape the windows.",
+   "class": "moment",
+   "kind": "weather"
+  }
+ },
+ {
+  "id": "heavy_rain_morning",
+  "when": {
+   "all": [
+    {
+     "time": {
+      "between": [
+       "06:00",
+       "08:30"
+      ]
+     }
+    },
+    {
+     "day": {
+      "weekday": true
+     }
+    },
+    {
+     "fact": "ha:weather.precip_next_3h_mm",
+     "above": 4
+    }
+   ]
+  },
+  "then": {
+   "subject": "weather:rain:{date}",
+   "title": "Heavy rain soon: {ha:weather.precip_next_3h_mm} mm in 3 hours",
+   "detail": "Allow extra time.",
+   "class": "moment",
+   "kind": "weather"
+  }
+ },
+ {
+  "id": "car_low_before_workday",
+  "note": "reactions low_soc_evening - below 35%, unplugged, the evening before a workday.",
+  "when": {
+   "all": [
+    {
+     "fact": "tesla:car1.battery_level",
+     "below": 35
+    },
+    {
+     "fact": "tesla:car1.plugged_in",
+     "is": false
+    },
+    {
+     "time": {
+      "between": [
+       "17:00",
+       "23:30"
+      ]
+     }
+    },
+    {
+     "day": {
+      "next_is": "workday"
+     }
+    }
+   ]
+  },
+  "then": {
+   "subject": "car:charge:{date}",
+   "title": "Car at {tesla:car1.battery_level}%, not plugged in",
+   "detail": "Tomorrow is a workday, {tesla:car1.ideal_battery_range_km} km left.",
+   "actionable": true,
+   "kind": "car"
+  }
+ },
+ {
+  "id": "car_charge_stalled",
+  "note": "reactions charge_stalled - plugged, not charging, not at its limit, not finished.",
+  "when": {
+   "all": [
+    {
+     "fact": "tesla:car1.plugged_in",
+     "is": true,
+     "for": "45m"
+    },
+    {
+     "fact": "tesla:car1.charging_state",
+     "not_in": [
+      "Charging",
+      "Complete",
+      "Disconnected",
+      "NoPower",
+      "charging",
+      "complete",
+      "disconnected",
+      "no_power"
+     ],
+     "for": "45m"
+    },
+    {
+     "not": {
+      "fact": "tesla:car1.battery_level",
+      "above": 78
+     }
+    }
+   ]
+  },
+  "then": {
+   "subject": "car:stalled:{date}",
+   "until_clear": true,
+   "title": "Car plugged in but not charging ({tesla:car1.battery_level}%)",
+   "detail": "Worth a look at the plug before the morning.",
+   "actionable": true,
+   "kind": "car"
+  }
+ },
+ {
+  "id": "car_big_trip",
+  "note": "reactions big_trip - a drive over 25 km just ended. Digest only.",
+  "when": {
+   "fact": "tesla:car1.last_trip_km",
+   "above": 25,
+   "max_age": "10m"
+  },
+  "unless": [
+   {
+    "said_within": "1h"
+   }
+  ],
+  "then": {
+   "subject": "car:trip:{date}:{time}",
+   "title": "Drove {tesla:car1.last_trip_km} km, battery at {tesla:car1.battery_level}%",
+   "hint": "digest",
+   "kind": "car"
+  }
+ },
+ {
+  "id": "car_cold_night_unplugged",
+  "note": "reactions cold_night_unplugged - near freezing, under 60%, unplugged, evening.",
+  "when": {
+   "all": [
+    {
+     "fact": "tesla:car1.outside_temp",
+     "below": 2
+    },
+    {
+     "fact": "tesla:car1.battery_level",
+     "below": 60
+    },
+    {
+     "fact": "tesla:car1.plugged_in",
+     "is": false
+    },
+    {
+     "time": {
+      "between": [
+       "19:00",
+       "23:59"
+      ]
+     }
+    }
+   ]
+  },
+  "then": {
+   "subject": "car:cold:{date}",
+   "title": "{tesla:car1.outside_temp}°C and the car is at {tesla:car1.battery_level}%, unplugged",
+   "detail": "Plugged in, it can preheat on schedule.",
+   "actionable": true,
+   "kind": "car"
+  }
+ },
+ {
+  "id": "car_departure_unplugged",
+  "note": "reactions departure_imminent - weekday, before the usual first trip, low and unplugged.",
+  "when": {
+   "all": [
+    {
+     "day": {
+      "weekday": true
+     }
+    },
+    {
+     "time": {
+      "between": [
+       "06:15",
+       "06:50"
+      ]
+     }
+    },
+    {
+     "fact": "tesla:car1.battery_level",
+     "below": 60
+    },
+    {
+     "fact": "tesla:car1.plugged_in",
+     "is": false
+    }
+   ]
+  },
+  "then": {
+   "subject": "car:departure:{date}",
+   "title": "Car unplugged at {tesla:car1.battery_level}% before your usual trip",
+   "actionable": true,
+   "level": "urgent",
+   "class": "moment",
+   "kind": "car"
+  }
+ },
+ {
+  "id": "car_open_unlocked",
+  "note": "reactions model3_doors_open.",
+  "when": {
+   "all": [
+    {
+     "fact": "tesla:car1.doors_open",
+     "is": true,
+     "for": "15m",
+     "max_hold": "24h"
+    },
+    {
+     "fact": "tesla:car1.locked",
+     "is": false
+    }
+   ]
+  },
+  "then": {
+   "subject": "car:open:{date}",
+   "until_clear": true,
+   "title": "Car door open and unlocked",
+   "actionable": true,
+   "level": "urgent",
+   "kind": "car"
+  }
+ },
+ {
+  "id": "connector_quiet",
+  "note": "Zoltan - a Pulse card + the debug view, never a push.",
+  "when": {
+   "connector_stale": {
+    "any": true
+   }
+  },
+  "then": {
+   "subject": "health:connector:{connector}",
+   "title": "{connector} stopped sending data {stale_for} ago",
+   "hint": "screen",
+   "kind": "connector_health"
+  }
+ },
+ {
+  "id": "disk_low",
+  "when": {
+   "any_fact": {
+    "match": "host:disk:*",
+    "below": 10
+   }
+  },
+  "unless": [
+   {
+    "said_within": "24h"
+   }
+  ],
+  "then": {
+   "subject": "health:disk:{date}",
+   "until_clear": true,
+   "title": "Disk almost full: {names} under 10% free",
+   "hint": "screen",
+   "kind": "host_health"
+  }
+ },
+ {
+  "id": "memory_low",
+  "when": {
+   "fact": "host:memory",
+   "below": 8,
+   "for": "15m"
+  },
+  "unless": [
+   {
+    "said_within": "12h"
+   }
+  ],
+  "then": {
+   "subject": "health:memory:{date}",
+   "until_clear": true,
+   "title": "Host memory low: {host:memory}% available",
+   "hint": "screen",
+   "kind": "host_health"
+  }
+ }
+]

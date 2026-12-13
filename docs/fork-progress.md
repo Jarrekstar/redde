@@ -12,8 +12,8 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 | R0 fork + CI | done | #1 |
 | R1 gate + trace + budget | done | #2, #3 |
 | R2 places + errands | done | #4 |
-| R3 watches + recipes | in review | |
-| R4 sources (home, car, feeds, rules) | not started | |
+| R3 watches + recipes | done | #5 |
+| R4 sources (home, car, feeds, rules) | R4a (home + rules) in review | |
 | R5 mind + people + redact + model slots | not started | |
 | R6 briefings, import, status, cut-over | not started | |
 
@@ -71,17 +71,32 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
   tools (search, browser), which is equal or better; code keeps only the hard gate.
 - Frog's rubric LLM judge: moved to R5 (mind ideas), since watch finds are asked-for (never judged).
 
+## Home + rules (R4a)
+
+- `home.py`: one HA `/api/states` a minute (shared with `places.ha_read`), Frog's entity filter,
+  boot artifacts, `ha:house.occupied`, hourly forecast facts, `host:disk:/`, `host:memory`,
+  `location:owner` from places; HA zones = named places for `near`/`left`; source health → stale.
+- `rules.py`: Frog's engine without pydantic/sqlite; shipped `rules_default.json` (22 of Frog's 24:
+  `errand_at_place` and `parcel_locker_arrival` are `places.py` errands now). Owner override
+  `redde-push/rules.json|yaml` in main home; bad file refused, last good kept.
+- Cards: urgent → `l: now`; hint screen/digest → `kinds` "quiet" → gate puts it in the deck;
+  else gated. Dial off/less respected (`proactive.card_allowed`). `until_clear` → `clear` note by id.
+- Buttons → the card's request ("In Home Assistant: Turn off …"); the agent runs it with its HA tools.
+
 ## Next
 
 
-- R4: `home.py` (HA states → household routines/offers through the gate, host health), `car.py`
-  (TeslaMate MQTT or HA Tesla entities → `places.offer(home, "tesla", ...)`), `feeds.py` (webhook,
-  RSS), `rules.py` + rules (parcel locker etc.) emitting idea candidates into `ideas.offer`. Port from
-  mr-frog `frog/connectors/*`, `frog/rules/*`, `frog/rules.yaml`, `frog/household/`.
+- R4b: `car.py` (TeslaMate MQTT, port mr-frog `frog/connectors/mqtt.py` + `tesla.py`: facts via
+  `home.offer_facts`, fixes via `places.offer(home, "tesla", …)` while driving; MQTT_* env).
+- R4c: `household.py` (port mr-frog `frog/household/{routines,offers,plan}.py`: routines learned
+  from HA logbook; an offer is an idea card; taken (gate.took sees its request) → plugin runs the
+  frozen plan itself via `home.call_service` after re-checking it). RSS feeds (`feeds.py`) only if
+  wanted: Frog's profile config has none; webhook = Hermes's own webhook platform; MCP = native.
 
 ## Log
 
-- 2026-12-13: R3: watchrules.py, recipes.py, tests/test_watchrules.py.
+- 2026-12-13: R4a: home.py, rules.py, rules_default.json, tests/test_rules.py (one case per rule).
+- 2026-12-13: R3 (#5): watchrules.py, recipes.py, tests/test_watchrules.py.
 - 2026-12-13: R2 (#4): places.py, redde_errand, tests/test_places.py (16 incl. Spar replay).
 - 2026-12-13: R1b (#3): learning, wishes, redde_why/redde_wish, save receipts, Gone Quiet gated (19 gate tests).
 - 2026-12-13: R1a (#2): gate.py, trace.py, tests/test_gate.py (10 tests).
