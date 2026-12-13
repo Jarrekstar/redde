@@ -858,6 +858,14 @@ def _slash(raw_args: str = "") -> str:
     if words[:1] == ["facts"]:
         # Things to keep in mind (facts.py, 1.36.0): `facts list`, `facts add|remove <text, base64url>`.
         return _facts_slash(words[1:])
+    if words[:1] == ["gate"]:
+        # fork: the gate (gate.py): `gate`, `gate on|off`.
+        from . import gate
+        return gate.slash(calls.caller(_home())[1], words[1:])
+    if words[:1] == ["why"]:
+        # fork: the gate's receipts (trace.py): `why [words]`.
+        from . import trace
+        return trace.slash(calls.caller(_home())[1], words[1:])
     if words[:1] == ["proactive"]:
         # Agents Bring Up (proactive.py, 1.58.0): `proactive`, `proactive set off|less|normal|more`.
         return proactive.slash(calls.caller(_home())[1], words[1:])

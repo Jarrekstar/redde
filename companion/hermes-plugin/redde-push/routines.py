@@ -633,8 +633,9 @@ class Routines:
         if not cards:
             return True
         levels = [level for (level, kind) in marks if proactive.card_allowed(dial, kind, level)]
+        kinds = [kind for (level, kind) in marks if proactive.card_allowed(dial, kind, level)]   # fork: for the gate
         level = "now" if "now" in levels else "look" if "look" in levels else ""
-        answer = ideas.offer(self.store, self.stores.root, "default", "Redde", cards, level=level, dialed=True)
+        answer = ideas.offer(self.store, self.stores.root, "default", "Redde", cards, level=level, dialed=True, kinds=kinds)
         return "sent" in answer
 
     def _inbox_ids(self) -> set:
@@ -803,6 +804,9 @@ class Routines:
             if made.get("k") == "ideas" and targets:
                 # Left alone set after set: quietly (ideas.py, 1.36.0).
                 ideas.quiet_if_ignored(self.stores.root, profile, made)
+                # fork: an idea job's written-out ideas through the gate too (gate.py).
+                from . import gate
+                gate.screen_safely(self.stores.root, made, source="job")
             if targets:
                 sent += self.send(targets, made)
         return sent

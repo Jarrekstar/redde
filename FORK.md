@@ -38,8 +38,11 @@ marked `# fork:` and listed here, so a merge conflict is easy to place.
 | File | What |
 |---|---|
 | `.github/workflows/cla.yml` | CLA bot runs only in goosehouse-llc/redde |
+| `redde-push/ideas.py` | `offer(kinds=)`; gate call before sending (`gate.screen_safely`) |
+| `redde-push/routines.py` | `_follow_offer` passes Follow-Through kinds; job-written ideas through the gate |
+| `redde-push/__init__.py` | `/redde-push gate`, `/redde-push why` |
 
-Fork-only files: `FORK.md`, `docs/fork-progress.md`, `.github/workflows/fork-ci.yml`,
+Fork-only modules: `gate.py` (gate + budget), `trace.py` (receipts). Fork-only files: `FORK.md`, `docs/fork-progress.md`, `.github/workflows/fork-ci.yml`,
 `scripts/fork-tests.py`.
 
 ## CI
