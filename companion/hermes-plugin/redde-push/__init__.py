@@ -445,6 +445,13 @@ def _on_turn(session_id: str = "", platform: str = "", turn_id: str = "", user_m
     except Exception:
         log.debug("redde-push: taken card check failed", exc_info=True)
     try:
+        # fork: a home routine offer tapped: the plugin runs its plan itself (household.py).
+        if platform not in NOBODYS and platform != "cron":
+            from . import household
+            notes.append(household.turn_note(calls.caller(_home())[1], user_message))
+    except Exception:
+        log.debug("redde-push: home routine offer failed", exc_info=True)
+    try:
         # What the app said goes with this message (turnnote.py, 1.21.0): the reply language, the
         # units, where they are. First, as when it was written after the message itself.
         notes.append(turnnote.turn_note(calls.caller(_home())[1], session_id, user_message))
@@ -888,6 +895,10 @@ def _slash(raw_args: str = "") -> str:
         # fork: where they are, by which source, and errands waiting on a place (places.py).
         from . import places
         return places.slash(calls.caller(_home())[1], words[1:])
+    if words[:1] == ["household"]:
+        # fork: home routines learned, offers lately (household.py).
+        from . import household
+        return household.slash(calls.caller(_home())[1], words[1:])
     if words[:1] == ["rules"]:
         # fork: the home's rules, how often each fired (rules.py).
         from . import rules
