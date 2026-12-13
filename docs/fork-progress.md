@@ -14,7 +14,7 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 | R2 places + errands | done | #4 |
 | R3 watches + recipes | done | #5 |
 | R4 sources (home, car, feeds, rules) | done | #6, #7, #8 |
-| R5 mind + people + redact + model slots | R5a done; R5b (people) in review | #9 |
+| R5 mind + people + redact + model slots | R5a, R5b done; R5c (mind) in review | #9, #10 |
 | R6 briefings, import, status, cut-over | not started | |
 
 ## How to work here
@@ -129,15 +129,26 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 - Weekly quiet card "Keep these people?" for addresses mailed both ways >= 2 in 45 days.
 - `people.context()` = lines for planning runs (used by R5c). `/redde-push people`.
 
+## Mind (R5c)
+
+- No second job: Redde's Morning Ideas / Routine Suggestions runs ARE the mind. `mind.run_note`
+  (`pre_llm_call`, platform cron, prompt starts "Morning ideas." / "Routine suggestions.") adds
+  Frog's context: month + season by latitude (none in tropics), `people.context`, sensed home/car
+  facts (`mind.SENSED`) + stale sources, `places.towns`, `places.errands`; and Frog's grounding
+  rules (two independent checked things named in the why, silence over generic, no guessed facts,
+  look up local offers, no made-up links). Heads-Ups / Week Ahead get people's dates only.
+- Their written IDEA lines → `routines` → gate (source "job") → judge. So mind = prompt + gate + judge.
+
 ## Next
 
-- R5c: mind = upgrade Morning Ideas / Routine Suggestions / Heads-Ups / Week Ahead runs
-  (`run_note` like `facts.run_note`): people.context, season + month, sensed home facts, area
-  (places.towns), open errands, and Frog's grounding rules (two independent sources, prefer
-  silence, no generic advice). R6 after.
+- R6a: Evening Wrap-Up note (held back today, loud k/budget, errands open, health line: stale
+  sources, fail-opens). R6b: `status.py` (fork version, Redde "Update plugin" warning, modules
+  health). R6c: Frog db import (people + CRM dates → people.json, errands → lists, watches).
+  R6d: replay/eval in CI. Then host cut-over (Zoltan).
 
 ## Log
 
+- 2026-12-13: R5c: mind.py (idea-run context + Frog rules), tests/test_mind.py.
 - 2026-12-13: R5b: people.py, redde_person, tests/test_people.py. R5a merged (#9).
 - 2026-12-13: R5a: judge.py, redact.py, gate hook, tests/test_judge.py. R4c merged (#8).
 - 2026-12-13: R4c: household.py, tests/test_household.py (17). R4b merged (#7).
