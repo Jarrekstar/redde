@@ -48,7 +48,7 @@ marked `# fork:` and listed here, so a merge conflict is easy to place.
 | `redde-push/routines.py` (watch finds) | `watchrules.check` before a find is sent: held, quiet or sent |
 | `redde-push/watches.py` | `set_up` returns the watch id; `keep_an_eye_on` takes `must` and `watch` |
 
-Fork-only modules: `gate.py` (gate + budget), `trace.py` (receipts), `places.py` (location fusion, errands, area history), `watchrules.py` (watch requirements, revisions), `recipes.py` (watch search recipes), `home.py` (HA states, zones, host health as facts), `rules.py` + `rules_default.json` (the home's rules). Fork-only files: `FORK.md`, `docs/fork-progress.md`, `.github/workflows/fork-ci.yml`,
+Fork-only modules: `gate.py` (gate + budget), `trace.py` (receipts), `places.py` (location fusion, errands, area history), `watchrules.py` (watch requirements, revisions), `recipes.py` (watch search recipes), `home.py` (HA states, zones, host health as facts), `rules.py` + `rules_default.json` (the home's rules), `car.py` (TeslaMate MQTT), `household.py` (home routine offers), `judge.py` (model second look in the gate), `redact.py`. Fork-only files: `FORK.md`, `docs/fork-progress.md`, `.github/workflows/fork-ci.yml`,
 `scripts/fork-tests.py`.
 
 ## CI
