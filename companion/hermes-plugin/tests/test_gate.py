@@ -11,7 +11,9 @@ from unittest import mock
 
 from test_calls import Relay, paired, plugin, read
 
-core, ideas, gate, trace, proactive, routines = (plugin.core, plugin.ideas, plugin.gate, plugin.trace,
+gate = plugin.ideas.gate
+trace = gate.trace
+core, ideas, proactive, routines = (plugin.core, plugin.ideas,
                                                  plugin.proactive, plugin.routines)
 
 
