@@ -260,9 +260,11 @@ def wished(home: Path, made: dict, now: float) -> str:
     return ""
 
 
-def screen(home: Path, made: dict, kinds: list[str] | None = None, source: str = "", now: float | None = None) -> dict:
+def screen(home: Path, made: dict, kinds: list[str] | None = None, source: str = "", now: float | None = None,
+           judging: threading.Event | None = None, gave_up: threading.Event | None = None) -> dict:
     """Decides how loud an unasked card set goes; marks `made` quiet (`z` "drawer") when it
-    shouldn't ring. The receipt."""
+    shouldn't ring. The receipt. `judging` is set while the judge (`judge.py`) is asked; past
+    `gave_up` its verdict is dropped (the card already went)."""
     now = time.time() if now is None else now
     kinds = [k for k in kinds or [] if k]
     base = {"titles": titles_of(made), "profile": made.get("p", ""), "source": source,
@@ -299,6 +301,18 @@ def screen(home: Path, made: dict, kinds: list[str] | None = None, source: str =
         return quiet("learned")
     if spent >= allowed + (MORE_EXTRA if wish_said == "more" else 0):
         return quiet("over_budget")
+    if wish_said != "more":
+        from . import judge
+        if judge.applies(home, source, kinds):
+            if judging is not None:
+                judging.set()
+            verdict = judge.ask(home, made, allowed, now)
+            if gave_up is not None and gave_up.is_set():
+                return {}
+            if verdict is not None:
+                counts["judge"] = verdict["cards"]
+                if not verdict["rings"]:
+                    return quiet("judged")
     return trace.write(home, {**base, **counts, "used": spent + 1, "route": "loud",
                               "code": "wish_more" if spent >= allowed else "loud"})
 
@@ -308,16 +322,21 @@ def screen_safely(home: Path, made: dict, kinds: list[str] | None = None, source
     Only the quiet mark (`z`) is ever taken from the gate's copy."""
     done: dict = {}
     trial = copy.deepcopy(made)
+    judging, gave_up = threading.Event(), threading.Event()
 
     def run() -> None:
         try:
-            done["receipt"] = screen(home, trial, kinds, source, now)
+            done["receipt"] = screen(home, trial, kinds, source, now, judging, gave_up)
         except Exception as error:   # fail open
             done["error"] = error
 
     worker = threading.Thread(target=run, name="redde-push-gate", daemon=True)
     worker.start()
     worker.join(TIMEOUT)
+    if worker.is_alive() and judging.is_set():   # (the judge has longer: a model answers in seconds)
+        from . import judge
+        worker.join(judge.WAIT_S)
+    gave_up.set()
     if "receipt" in done:
         if trial.get("z") and not made.get("z"):
             made["z"] = trial["z"]
@@ -332,10 +351,14 @@ def screen_safely(home: Path, made: dict, kinds: list[str] | None = None, source
 
 def slash(home: Path, words: list[str]) -> str:
     """`gate`: on or off, today's budget and use; `gate on|off`."""
+    from . import judge
     if words[:1] in (["on"], ["off"]):
         set_enabled(home, words[0] == "on")
+    if words[:1] == ["judge"] and words[1:2] in (["on"], ["off"]):
+        judge.set_enabled(home, words[1] == "on")
     state = "on" if enabled(home) else "off"
-    return f"redde-push gate {state} budget {used(home, time.time())}/{budget(home)} ({proactive.level(home)})"
+    return (f"redde-push gate {state} budget {used(home, time.time())}/{budget(home)} ({proactive.level(home)}) "
+            f"judge {'on' if judge.enabled(home) else 'off'}")
 
 
 # ---- tools ------------------------------------------------------------------------------------
@@ -373,6 +396,11 @@ def register(ctx, home_of) -> None:
         return json.dumps(wish(root, str(args.get("effect") or ""), str(args.get("about") or ""),
                                str(args.get("quote") or ""), str(args.get("until") or "")), ensure_ascii=False)
 
+    try:   # fork: the judge's own helper model (judge.py), in Redde's Helper models list
+        ctx.register_auxiliary_task("redde_judge", display_name="Redde judge",
+                                    description="Second look before an unasked idea rings the phone (cheap model)")
+    except Exception:
+        log.debug("redde-push: no helper model slot for the judge", exc_info=True)
     ctx.register_tool(name=WHY_TOOL, toolset=TOOLSET, emoji="🧾", handler=why_handle, schema={
         "name": WHY_TOOL, "description": WHY_DESCRIPTION,
         "parameters": {"type": "object", "properties": {

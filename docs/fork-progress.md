@@ -13,8 +13,8 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 | R1 gate + trace + budget | done | #2, #3 |
 | R2 places + errands | done | #4 |
 | R3 watches + recipes | done | #5 |
-| R4 sources (home, car, feeds, rules) | R4a, R4b done; R4c (home routines) in review | #6, #7 |
-| R5 mind + people + redact + model slots | not started | |
+| R4 sources (home, car, feeds, rules) | done | #6, #7, #8 |
+| R5 mind + people + redact + model slots | R5a (judge + redact + helper model) in review | |
 | R6 briefings, import, status, cut-over | not started | |
 
 ## How to work here
@@ -106,14 +106,30 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 - Gate kept it quiet → "undelivered" (not held against it); left alone → rest ladder 3/7/14/30 d.
 - `/redde-push household`: routines learned, last offers, why nothing was asked.
 
+## Judge (R5a)
+
+- `judge.py`: Frog's 0-2 rubric (fit, delta, action, timing; uncited fact caps fit/timing at 1;
+  strict tier at budget <= 4). Runs inside `gate.screen` only when the code checks said "loud", only
+  for `source` agent/job with no Redde `kinds`, not for a "more" wish. Weak → quiet `judged`.
+- Model = Hermes helper slot `redde_judge` (`ctx.register_auxiliary_task`): shows in Redde's
+  Helper models screen. `agent.auxiliary_client.call_llm(task="redde_judge")`.
+- `redact.py` (Frog's, verbatim) on all judge input. Fail open: no model / bad JSON / past
+  `judge.WAIT_S` (30 s; gate waits that long only once the judge started) → gate's word; a late
+  verdict is dropped (`gave_up`). `/redde-push gate judge on|off`.
+
 ## Next
 
+- R5b: `people.py` (people store: relation, key, CRM dates; `redde_person` tool; dates within
+  45 days + ages + key people quiet too long → context for idea runs and a dated card near a
+  birthday). R5c: mind = upgrade Morning Ideas / Routine Suggestions runs with Frog's grounded
+  context (season, people dates, sensed home, area, open errands) and grounding rules.
 
 - RSS feeds (`feeds.py`) only if wanted: Frog's profile config has none; webhook = Hermes's own
   webhook platform; MCP = native. So R4 is done after R4c.
 
 ## Log
 
+- 2026-12-13: R5a: judge.py, redact.py, gate hook, tests/test_judge.py. R4c merged (#8).
 - 2026-12-13: R4c: household.py, tests/test_household.py (17). R4b merged (#7).
 - 2026-12-13: R4b: car.py, tests/test_car.py. R4a merged (#6).
 - 2026-12-13: R4a: home.py, rules.py, rules_default.json, tests/test_rules.py (one case per rule).

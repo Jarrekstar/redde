@@ -37,6 +37,7 @@ CODES = {
     "taken": "they took this card",
     "screen": "a rule's card meant for the deck only: quiet",
     "saved": "saved by a tool",
+    "judged": "a model's second look found it not worth ringing for now: went quiet to the deck",
 }
 
 #: The tools that save something for the person, whose saves get a receipt (`saved`).
