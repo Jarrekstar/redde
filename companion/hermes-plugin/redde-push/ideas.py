@@ -23,7 +23,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import core, proactive
+from . import core, gate, proactive
 from .calls import caller
 from .routines import Stores
 
@@ -247,7 +247,7 @@ def cleaned(ideas) -> list[dict]:
 
 
 def offer(store: core.Store, home: Path, profile: str, name: str, ideas, now: float | None = None, level: str = "",
-          dialed: bool = False) -> dict:
+          dialed: bool = False, kinds: list[str] | None = None) -> dict:
     """Sends the ideas to every paired phone; what the tool answers. `level` (`core.LEVELS`): how
     loud they ask to be, for Redde's own cards (a security notice's "now"). `dialed`: Redde's own
     cards, already through Agents Bring Up (`proactive.card_allowed`); an agent's own ideas go
@@ -274,6 +274,9 @@ def offer(store: core.Store, home: Path, profile: str, name: str, ideas, now: fl
     made = core.marked(core.ideas_note(profile, name, kept, uuid.uuid4().hex[:16]), level)
     if made.get("l") != "now":
         quiet_if_ignored(home, profile, made, proactive.ignored_before_quiet(dial, IGNORED))   # (left alone set after set: quietly, 1.36.0)
+    # fork: the gate (gate.py): over today's budget or a repeat, quiet to the deck; fails open.
+    # `kinds`: Follow-Through's, so dated ones pass ungated.
+    gate.screen_safely(home, made, kinds, "redde" if dialed else "agent", now)
     away = made if made.get("z") else {**made, "z": "away"}   # (the devices not in use, quietly: 1.42.0)
     sends = [(d, made) for d in store.where_you_are(phones, "ideas")] + [(d, away) for d in store.elsewhere(phones, "ideas")]
     sent = 0
