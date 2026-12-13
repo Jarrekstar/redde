@@ -13,7 +13,7 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 | R1 gate + trace + budget | done | #2, #3 |
 | R2 places + errands | done | #4 |
 | R3 watches + recipes | done | #5 |
-| R4 sources (home, car, feeds, rules) | R4a (home + rules) in review | |
+| R4 sources (home, car, feeds, rules) | R4a done; R4b (car) in review | #6 |
 | R5 mind + people + redact + model slots | not started | |
 | R6 briefings, import, status, cut-over | not started | |
 
@@ -83,11 +83,19 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
   else gated. Dial off/less respected (`proactive.card_allowed`). `until_clear` → `clear` note by id.
 - Buttons → the card's request ("In Home Assistant: Turn off …"); the agent runs it with its HA tools.
 
+## Car (R4b)
+
+- `car.py`: TeslaMate MQTT (stdlib MQTT 3.1.1, QoS 0, retained = catch-up), own daemon thread,
+  one process (`car.lock` flock), backoff 5/30/120/600 s. Started from the schedules' loop.
+- Facts `tesla:car<N>.<leaf>` via `home.offer_facts` (batched 10 s) → rules read them;
+  `last_trip_km` when a live drive ends (retained state on connect is never a trip).
+- While driving: `places.offer(home, "tesla", lat, lon, 15 m, speed m/s)` every 10 s.
+- Settings: MQTT_HOST / MQTT_PORT / MQTT_USER / MQTT_PASSWORD / MQTT_TLS / TESLAMATE_PREFIX /
+  TESLAMATE_CARS from env or any profile .env (`envs.key`). No MQTT_HOST → no car, nothing runs.
+
 ## Next
 
 
-- R4b: `car.py` (TeslaMate MQTT, port mr-frog `frog/connectors/mqtt.py` + `tesla.py`: facts via
-  `home.offer_facts`, fixes via `places.offer(home, "tesla", …)` while driving; MQTT_* env).
 - R4c: `household.py` (port mr-frog `frog/household/{routines,offers,plan}.py`: routines learned
   from HA logbook; an offer is an idea card; taken (gate.took sees its request) → plugin runs the
   frozen plan itself via `home.call_service` after re-checking it). RSS feeds (`feeds.py`) only if
@@ -95,6 +103,7 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 
 ## Log
 
+- 2026-12-13: R4b: car.py, tests/test_car.py. R4a merged (#6).
 - 2026-12-13: R4a: home.py, rules.py, rules_default.json, tests/test_rules.py (one case per rule).
 - 2026-12-13: R3 (#5): watchrules.py, recipes.py, tests/test_watchrules.py.
 - 2026-12-13: R2 (#4): places.py, redde_errand, tests/test_places.py (16 incl. Spar replay).

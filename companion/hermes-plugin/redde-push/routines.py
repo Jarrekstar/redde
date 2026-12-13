@@ -603,6 +603,13 @@ class Routines:
             except Exception:
                 log.debug("redde-push: follow-through failed", exc_info=True)
             try:
+                # fork: the car, from TeslaMate's MQTT (car.py): its own thread, one process.
+                if self.store.devices:
+                    from . import car
+                    car.start(self.stores.root)
+            except Exception:
+                log.debug("redde-push: car failed", exc_info=True)
+            try:
                 # fork: where they are, area history, errands at a place (places.py).
                 with self.store.rooms_lock("places") as mine:
                     if mine and self.store.devices:
