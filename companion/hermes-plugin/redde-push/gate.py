@@ -60,6 +60,9 @@ WISHES = "wishes.json"
 WISHES_MOST = 50
 EFFECTS = ("mute", "less", "more", "always")
 MORE_EXTRA = 2
+#: The fork's own dated kinds, never gated like Follow-Through's (`proactive.SOON`): a key
+#: person's birthday a week ahead and on the day (`people.py`).
+DATED = frozenset({"person_date"})
 
 
 def settings(home: Path) -> dict:
@@ -276,7 +279,7 @@ def screen(home: Path, made: dict, kinds: list[str] | None = None, source: str =
         return trace.write(home, {**base, "route": "pass", "code": "gate_off", "gated": False})
     if made.get("l") == "now":
         return trace.write(home, {**base, "route": "pass", "code": "now", "gated": False})
-    if any(k in proactive.SOON for k in kinds):
+    if any(k in proactive.SOON or k in DATED for k in kinds):
         return trace.write(home, {**base, "route": "pass", "code": "asked", "gated": False})
     if "quiet" in kinds:   # (a rule's "screen" or "digest" card: to the deck, never rung)
         made["z"] = "drawer"

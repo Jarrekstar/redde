@@ -14,7 +14,7 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 | R2 places + errands | done | #4 |
 | R3 watches + recipes | done | #5 |
 | R4 sources (home, car, feeds, rules) | done | #6, #7, #8 |
-| R5 mind + people + redact + model slots | R5a (judge + redact + helper model) in review | |
+| R5 mind + people + redact + model slots | R5a done; R5b (people) in review | #9 |
 | R6 briefings, import, status, cut-over | not started | |
 
 ## How to work here
@@ -117,18 +117,28 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
   `judge.WAIT_S` (30 s; gate waits that long only once the judge started) → gate's word; a late
   verdict is dropped (`gave_up`). `/redde-push gate judge on|off`.
 
+## People (R5b)
+
+- `people.py` + tool `redde_person` (save/contacted/forget/list): name, aliases, emails, relation,
+  key, birthday/anniversary/nameday (YYYY-MM-DD or MM-DD). Main home `people.json`.
+- In touch: Follow-Through's `followthrough.json` "people" (last mail per address, in/out) is the
+  source; each newer mail date for a kept address = a contact day; usual gap = median from 4 days.
+- Key person's date: card a week ahead + on the day, kind `person_date` (in `gate.DATED`: never
+  gated), mark "look". Key person quiet > 1.5x usual gap AND a reason (date within 7 days or an
+  open Follow-Through item with their address) → "Check in with X?" gated, once a week.
+- Weekly quiet card "Keep these people?" for addresses mailed both ways >= 2 in 45 days.
+- `people.context()` = lines for planning runs (used by R5c). `/redde-push people`.
+
 ## Next
 
-- R5b: `people.py` (people store: relation, key, CRM dates; `redde_person` tool; dates within
-  45 days + ages + key people quiet too long → context for idea runs and a dated card near a
-  birthday). R5c: mind = upgrade Morning Ideas / Routine Suggestions runs with Frog's grounded
-  context (season, people dates, sensed home, area, open errands) and grounding rules.
-
-- RSS feeds (`feeds.py`) only if wanted: Frog's profile config has none; webhook = Hermes's own
-  webhook platform; MCP = native. So R4 is done after R4c.
+- R5c: mind = upgrade Morning Ideas / Routine Suggestions / Heads-Ups / Week Ahead runs
+  (`run_note` like `facts.run_note`): people.context, season + month, sensed home facts, area
+  (places.towns), open errands, and Frog's grounding rules (two independent sources, prefer
+  silence, no generic advice). R6 after.
 
 ## Log
 
+- 2026-12-13: R5b: people.py, redde_person, tests/test_people.py. R5a merged (#9).
 - 2026-12-13: R5a: judge.py, redact.py, gate hook, tests/test_judge.py. R4c merged (#8).
 - 2026-12-13: R4c: household.py, tests/test_household.py (17). R4b merged (#7).
 - 2026-12-13: R4b: car.py, tests/test_car.py. R4a merged (#6).
