@@ -10,7 +10,7 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 | Phase | State | PRs |
 |---|---|---|
 | R0 fork + CI | done | #1 |
-| R1 gate + trace + budget | R1a in review (gate, budget, receipts, fail-open, kill switch) | |
+| R1 gate + trace + budget | R1a done, R1b in review (learning, wishes, tools, save receipts, Gone Quiet) | #2 |
 | R2 places + errands | not started | |
 | R3 watches + recipes | not started | |
 | R4 sources (home, car, feeds, rules) | not started | |
@@ -38,17 +38,23 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 - Redde's own holds stay: dial "off"/"less" refusals (`proactive.card_allowed`, `ideas_refused`),
   Don't Suggest This, quiet after 3 ignored sets (receipt code `ignored`).
 - Receipts: main home `redde-push/trace.jsonl`; `/redde-push why [words]`, `/redde-push gate [on|off]`.
-- Not yet gated: Gone Quiet (`silence.py`) runs as a routine note; R1b.
+- R1b: learning (`gate.took` in `_on_turn`: a message equal to a card's request = taken; loud sets
+  left alone 48 h = weak negative; lean <= log(3/6) → quiet `learned`); wishes (`redde_wish`: mute →
+  Don't Suggest This with AND words + until; less/more/always in `wishes.json`); `redde_why`; save
+  receipts for SAVING tools (`trace.saved` in `_on_tool_done`); Gone Quiet gated.
+- LLM rubric judge (Frog's 0-2 fit/delta/action/timing) is NOT inline (200 ms fail-open budget):
+  it goes where new modules make candidates (mind R5, recipes R3, rules R4), before `ideas.offer`.
 
 ## Next
 
 
-- R1b: judge (Frog's 0-2 rubric via a Redde helper model, cheap, fail open to code-only); feedback
-  evidence (card taken = its request arrives as the person's message; `ideas touched`; Don't
-  Suggest This); wish predicates (AND) in Don't Suggest This; `redde_why` tool; receipts for saves
-  by Redde tools (list add, watch, reminder, fact) via `post_tool_call`; Gone Quiet through the gate.
+- R2: `places.py` (HA companion + Life360 via HA + Tesla fusion, area history, dwell, verified
+  arrival, HA `request_location_update` for a fresh fix), list items with a place as errands in
+  `lists.py`, Redde Places arrival messages as moments. Port from mr-frog `frog/errands.py`,
+  `frog/areas.py`, `frog/connectors/location.py`, `frog/connectors/ha.py`. Replay the Spar incident.
 
 ## Log
 
-- 2026-12-13: R1a: gate.py, trace.py, tests/test_gate.py (10 tests).
+- 2026-12-13: R1b: learning, wishes, redde_why/redde_wish, save receipts, Gone Quiet gated (19 gate tests).
+- 2026-12-13: R1a (#2): gate.py, trace.py, tests/test_gate.py (10 tests).
 - 2026-12-13: R0 opened. `test_device...test_filters_mirror_tool_promises` hangs: skipped in fork-tests.py. Upstream main 3c0c733 has 2 failing mail tests (listed in fork-tests.py).
