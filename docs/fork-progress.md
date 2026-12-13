@@ -14,8 +14,8 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 | R2 places + errands | done | #4 |
 | R3 watches + recipes | done | #5 |
 | R4 sources (home, car, feeds, rules) | done | #6, #7, #8 |
-| R5 mind + people + redact + model slots | R5a, R5b done; R5c (mind) in review | #9, #10 |
-| R6 briefings, import, status, cut-over | not started | |
+| R5 mind + people + redact + model slots | done | #9, #10, #11 |
+| R6 briefings, import, status, cut-over | R6a (wrap-up) in review | |
 
 ## How to work here
 
@@ -139,15 +139,24 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
   look up local offers, no made-up links). Heads-Ups / Week Ahead get people's dates only.
 - Their written IDEA lines → `routines` → gate (source "job") → judge. So mind = prompt + gate + judge.
 
+## Briefings (R6a)
+
+- `briefings.run_note` (cron, prompt starts "Evening wrap-up for the user."): loud k/budget today,
+  quiet-gated titles + codes (last 8), errands waiting at places; health problems (stale sources,
+  disk < 10%, rules file refused / rule erroring, household read errors, gate fail-opens) → asks for
+  one final "Health: " line. Nothing wrong → no health line (no daily noise).
+- Morning side: errands + people + sensed already in `mind.run_note` (R5c).
+
 ## Next
 
-- R6a: Evening Wrap-Up note (held back today, loud k/budget, errands open, health line: stale
-  sources, fail-opens). R6b: `status.py` (fork version, Redde "Update plugin" warning, modules
-  health). R6c: Frog db import (people + CRM dates → people.json, errands → lists, watches).
-  R6d: replay/eval in CI. Then host cut-over (Zoltan).
+- R6b: `status.py` (`/redde-push status`: fork modules' health in one answer + warning that
+  Redde's in-app "Update plugin" replaces the fork). R6c: Frog db import (people + CRM dates →
+  people.json, open errands → lists, watches). R6d: replay/eval in CI (Spar replay exists; add gate
+  + judge routing fixtures). Then host cut-over (Zoltan).
 
 ## Log
 
+- 2026-12-13: R6a: briefings.py, tests/test_briefings.py. R5c merged (#11).
 - 2026-12-13: R5c: mind.py (idea-run context + Frog rules), tests/test_mind.py.
 - 2026-12-13: R5b: people.py, redde_person, tests/test_people.py. R5a merged (#9).
 - 2026-12-13: R5a: judge.py, redact.py, gate hook, tests/test_judge.py. R4c merged (#8).

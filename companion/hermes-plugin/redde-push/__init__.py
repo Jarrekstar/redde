@@ -523,6 +523,9 @@ def _on_turn(session_id: str = "", platform: str = "", turn_id: str = "", user_m
         # fork: Redde's idea runs told what Mr. Frog's mind knew, and its rules (mind.py).
         from . import mind
         notes.append(mind.run_note(calls.caller(_home())[1], user_message, platform))
+        # fork: the Evening Wrap-up told what was held back and the health line (briefings.py).
+        from . import briefings
+        notes.append(briefings.run_note(calls.caller(_home())[1], user_message, platform))
     except Exception:
         log.debug("redde-push: mind note failed", exc_info=True)
     try:
