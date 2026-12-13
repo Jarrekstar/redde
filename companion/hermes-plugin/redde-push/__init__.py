@@ -462,6 +462,9 @@ def _on_turn(session_id: str = "", platform: str = "", turn_id: str = "", user_m
     try:
         # A watch's run: what it told the person last time (watches.py).
         notes.append(watches.turn_note(_home(), routines.Stores(_home()), user_message))
+        # fork: its hard requirements and recipe (watchrules.py, recipes.py).
+        from . import watchrules
+        notes.append(watchrules.turn_note(calls.caller(_home())[1], user_message))
     except Exception:
         log.debug("redde-push: watch note failed", exc_info=True)
     try:
