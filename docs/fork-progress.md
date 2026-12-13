@@ -13,7 +13,7 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 | R1 gate + trace + budget | done | #2, #3 |
 | R2 places + errands | done | #4 |
 | R3 watches + recipes | done | #5 |
-| R4 sources (home, car, feeds, rules) | R4a done; R4b (car) in review | #6 |
+| R4 sources (home, car, feeds, rules) | R4a, R4b done; R4c (home routines) in review | #6, #7 |
 | R5 mind + people + redact + model slots | not started | |
 | R6 briefings, import, status, cut-over | not started | |
 
@@ -93,16 +93,28 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 - Settings: MQTT_HOST / MQTT_PORT / MQTT_USER / MQTT_PASSWORD / MQTT_TLS / TESLAMATE_PREFIX /
   TESLAMATE_CARS from env or any profile .env (`envs.key`). No MQTT_HOST → no car, nothing runs.
 
+## Home routines (R4c)
+
+- `household.py`: Frog's household module in one file (routines, plan, offers) + Redde glue.
+  Learns manual starts (logbook: person/wall switch, never automations, scripts or its own
+  HOUSEHOLD_HASS_USER_ID / a 3-min guard round what it ran) from 14 days of HA history, per
+  device, every 4 h (6 devices a pass). Climate (any `climate.*` but the car) and lights.
+- Due → one idea card (`kinds` ["household"], through the gate). Button request ends
+  "(home routine offer <id>)"; `_on_turn` → `household.turn_note` → plan hash + live re-check
+  → `home.call_service` per step → note tells the agent it's done. Late tap / changed / already
+  on → nothing runs, the agent is told why. Lapsed cards are cleared from the phone.
+- Gate kept it quiet → "undelivered" (not held against it); left alone → rest ladder 3/7/14/30 d.
+- `/redde-push household`: routines learned, last offers, why nothing was asked.
+
 ## Next
 
 
-- R4c: `household.py` (port mr-frog `frog/household/{routines,offers,plan}.py`: routines learned
-  from HA logbook; an offer is an idea card; taken (gate.took sees its request) → plugin runs the
-  frozen plan itself via `home.call_service` after re-checking it). RSS feeds (`feeds.py`) only if
-  wanted: Frog's profile config has none; webhook = Hermes's own webhook platform; MCP = native.
+- RSS feeds (`feeds.py`) only if wanted: Frog's profile config has none; webhook = Hermes's own
+  webhook platform; MCP = native. So R4 is done after R4c.
 
 ## Log
 
+- 2026-12-13: R4c: household.py, tests/test_household.py (17). R4b merged (#7).
 - 2026-12-13: R4b: car.py, tests/test_car.py. R4a merged (#6).
 - 2026-12-13: R4a: home.py, rules.py, rules_default.json, tests/test_rules.py (one case per rule).
 - 2026-12-13: R3 (#5): watchrules.py, recipes.py, tests/test_watchrules.py.

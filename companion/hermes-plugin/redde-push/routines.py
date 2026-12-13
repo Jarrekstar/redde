@@ -616,6 +616,8 @@ class Routines:
                         from . import places, rules
                         rules.look(self.stores.root, self.store)   # (senses the home, HA read shared with places)
                         places.look(self.stores.root, self.store)
+                        from . import household   # fork: home routines offered when due (household.py)
+                        household.look(self.stores.root, self.store)
             except Exception:
                 log.debug("redde-push: places failed", exc_info=True)
             try:

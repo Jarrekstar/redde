@@ -40,10 +40,11 @@ marked `# fork:` and listed here, so a merge conflict is easy to place.
 | `.github/workflows/cla.yml` | CLA bot runs only in goosehouse-llc/redde |
 | `redde-push/ideas.py` | `offer(kinds=)`, returns the note id and sets it before sending; gate call before sending (`gate.screen_safely`); Don't Suggest This entries keep `a` (every word needed) and `u` (until) |
 | `redde-push/routines.py` | `_follow_offer` passes Follow-Through kinds; job-written ideas and Gone Quiet through the gate |
-| `redde-push/__init__.py` | `/redde-push gate`, `/redde-push why`, `/redde-push places`, `/redde-push rules`; `gate.register`, `places.register` (tools); taken-card check, Places-arrival errand note and watch rules note in `_on_turn`; save receipts in `_on_tool_done` |
+| `redde-push/__init__.py` | `/redde-push gate`, `/redde-push why`, `/redde-push places`, `/redde-push rules`, `/redde-push household`; `gate.register`, `places.register` (tools); taken-card check, Places-arrival errand note and watch rules note and home routine offer run in `_on_turn`; save receipts in `_on_tool_done` |
 | `redde-push/plugin.yaml` | tools `redde_why`, `redde_wish`, `redde_errand` |
 | `redde-push/routines.py` (loop) | `rules.look` (senses the home) then `places.look` each pass, under the places lock |
 | `redde-push/routines.py` (loop) | `car.start` (TeslaMate thread, once per process) |
+| `redde-push/routines.py` (loop) | `household.look` after `places.look` (home routine offers) |
 | `redde-push/routines.py` (watch finds) | `watchrules.check` before a find is sent: held, quiet or sent |
 | `redde-push/watches.py` | `set_up` returns the watch id; `keep_an_eye_on` takes `must` and `watch` |
 
