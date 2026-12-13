@@ -114,45 +114,68 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"[^\W_]+", str(text or "").lower()) if len(w) > 2 and w not in _SMALL}
 
 
-def blocked(home: Path) -> list[str]:
-    """What the person said not to suggest, newest first."""
+def _entries(home: Path) -> list[dict]:
+    """fork: the kept entries, those whose end date (`u`) passed left out. An entry is {"t": heading}
+    and, from a wish said in chat (gate.wish), "a": every word needed (an AND) and "u": until when."""
     try:
         kept = json.loads((Path(home) / "redde-push" / BLOCKED).read_text())
     except Exception:
         return []
-    return [str(entry.get("t")) for entry in kept if isinstance(entry, dict) and entry.get("t")]
+    now = time.time()
+    return [entry for entry in kept if isinstance(entry, dict) and entry.get("t")
+            and not (entry.get("u") and float(entry["u"]) <= now)]
 
 
-def _keep_blocked(home: Path, titles: list[str]) -> None:
+def blocked(home: Path) -> list[str]:
+    """What the person said not to suggest, newest first."""
+    return [str(entry.get("t")) for entry in _entries(home)]
+
+
+def _keep_blocked(home: Path, entries: list) -> None:
     path = Path(home) / "redde-push" / BLOCKED
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".new")
-    tmp.write_text(json.dumps([{"t": t} for t in titles[:BLOCKED_MOST]], ensure_ascii=False))
+    entries = [e if isinstance(e, dict) else {"t": e} for e in entries]   # fork: entries keep "a"/"u"
+    tmp.write_text(json.dumps(entries[:BLOCKED_MOST], ensure_ascii=False))
     tmp.replace(path)
 
 
-def block(home: Path, title: str) -> bool:
+def block(home: Path, title: str, every: list[str] | None = None, until: float | None = None) -> bool:
     title = core.clipped(" ".join(str(title or "").split()), 60)
     if not _words(title):
         return False
-    _keep_blocked(home, [title] + [t for t in blocked(home) if t.lower() != title.lower()])
+    entry = {"t": title}
+    if every:   # fork: a wish said in chat (gate.wish): every word needed, maybe until a date
+        entry["a"] = list(every)
+    if until:
+        entry["u"] = until
+    _keep_blocked(home, [entry] + [e for e in _entries(home) if e["t"].lower() != title.lower()])
     return True
 
 
 def unblock(home: Path, title: str) -> bool:
-    titles = blocked(home)
-    left = [t for t in titles if t.lower() != " ".join(str(title or "").split()).lower()]
-    if len(left) == len(titles):
+    entries = _entries(home)
+    left = [e for e in entries if e["t"].lower() != " ".join(str(title or "").split()).lower()]
+    if len(left) == len(entries):
         return False
     _keep_blocked(home, left)
     return True
 
 
-def unwanted(idea: dict, titles: list[str]) -> bool:
+def unwanted(idea: dict, titles: list) -> bool:
     """Whether an idea (as `cleaned` keeps it) is one they said not to suggest: most of a blocked
-    heading's words in its heading or request."""
+    heading's words in its heading or request. fork: an entry with "a" needs every one of those
+    words (accents and case aside), in the heading, the why or the request."""
     said = _words(f"{idea.get('t', '')} {idea.get('r', '')}")
     for title in titles:
+        if isinstance(title, dict):
+            if title.get("a"):
+                from .gate import fold
+                every = set(fold(f"{idea.get('t', '')} {idea.get('w', '')} {idea.get('r', '')}").split())
+                if set(title["a"]) <= every:
+                    return True
+                continue
+            title = title.get("t", "")
         words = _words(title)
         if words and len(words & said) >= max(1, round(len(words) * 0.6)):
             return True
@@ -160,8 +183,8 @@ def unwanted(idea: dict, titles: list[str]) -> bool:
 
 
 def wanted(home: Path, ideas: list[dict]) -> list[dict]:
-    titles = blocked(home)
-    return [idea for idea in ideas if not unwanted(idea, titles)] if titles else ideas
+    entries = _entries(home)
+    return [idea for idea in ideas if not unwanted(idea, entries)] if entries else ideas
 
 
 def run_note(home: Path, message, platform: str = "") -> str | None:

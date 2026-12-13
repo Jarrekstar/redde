@@ -30,7 +30,20 @@ CODES = {
     "ignored": "this agent's last cards were left alone: went quiet to the deck",
     "gate_off": "the gate is turned off: sent as Redde would",
     "fail_open": "the gate failed or was slow: sent as Redde would",
+    "learned": "cards from here were left alone more than taken lately: went quiet to the deck",
+    "wish_less": "they asked for fewer of these: went quiet to the deck",
+    "wish_more": "they asked for more of these: rang past the day's budget",
+    "wish_always": "they asked always to hear of these: rang whatever the budget",
+    "taken": "they took this card",
+    "saved": "saved by a tool",
 }
+
+#: The tools that save something for the person, whose saves get a receipt (`saved`).
+SAVING = ("redde_list", "keep_an_eye_on", "heads_up_before", "follow_up_later", "redde_fact", "redde_goal",
+          "redde_wish", "phone_reminders_add", "phone_alarms_set", "phone_calendar_add_event")
+#: The arguments worth keeping of a save, in this order, cut short.
+_SAID_ARGS = ("action", "list", "title", "text", "item", "items", "what", "about", "name", "when", "time",
+              "start", "date", "until", "effect")
 
 
 def _path(home: Path) -> Path:
@@ -56,6 +69,25 @@ def write(home: Path, receipt: dict) -> dict:
         except Exception:
             log.debug("redde-push: trimming receipts failed", exc_info=True)
     return receipt
+
+
+def saved(home: Path, tool: str, args, result) -> dict | None:
+    """`post_tool_call`: a receipt for what one of the `SAVING` tools saved, or failed to."""
+    if tool not in SAVING:
+        return None
+    args = args if isinstance(args, dict) else {}
+    parts = []
+    for key in _SAID_ARGS:
+        value = args.get(key)
+        if value in (None, "", []):
+            continue
+        if isinstance(value, list):
+            value = ", ".join(str(v.get("text") or v.get("title") or v) if isinstance(v, dict) else str(v) for v in value[:6])
+        parts.append(f"{key}={' '.join(str(value).split())[:80]}")
+    text = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, default=str)
+    failed = '"error"' in (text or "")[:400]
+    return write(home, {"route": "saved", "code": "saved", "tool": tool, "ok": not failed,
+                        "titles": [f"{tool}: {'; '.join(parts)}"[:240]]})
 
 
 def read(home: Path, since: float = 0) -> list[dict]:
@@ -94,6 +126,8 @@ def said(receipt: dict) -> str:
     titles = "; ".join(receipt.get("titles") or []) or "(no heading)"
     code = str(receipt.get("code") or "")
     line = f"{when} {receipt.get('route', '?')} [{code}] {titles}: {CODES.get(code, code)}"
+    if receipt.get("route") == "saved" and receipt.get("ok") is False:
+        line += " (the tool answered with an error: not saved)"
     if receipt.get("budget") is not None:
         line += f" (budget {receipt.get('used', 0)}/{receipt['budget']})"
     return line

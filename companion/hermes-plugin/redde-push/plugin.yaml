@@ -58,3 +58,5 @@ provides_tools:
   - request_secret
   - secret_status
   - redde_work
+  - redde_why
+  - redde_wish

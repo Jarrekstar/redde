@@ -15,7 +15,7 @@ core, ideas, gate, trace, proactive, routines = (plugin.core, plugin.ideas, plug
                                                  plugin.proactive, plugin.routines)
 
 
-class GateTests(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.relay = Relay()
         self.addCleanup(self.relay.close)
@@ -30,6 +30,9 @@ class GateTests(unittest.TestCase):
         return ideas.offer(self.store, self.main, profile, "Sol", [{"title": title, "request": f"Do {title}"}],
                            now=kw.pop("now", None), **kw)
 
+
+
+class GateTests(Base):
     def test_budget_follows_the_dial(self):
         for dial, n in (("off", 0), ("less", 2), ("normal", 5), ("more", 8)):
             proactive.set_level(self.main, dial)
@@ -114,6 +117,14 @@ class GateTests(unittest.TestCase):
         gate.screen_safely(self.main, made, source="job")
         self.assertEqual(made["z"], "drawer")
 
+    def test_gone_quiet_is_gated(self):
+        (self.main / "redde-push").mkdir(exist_ok=True)
+        (self.main / "redde-push" / gate.FILE).write_text('{"budget": {"normal": 0}}')
+        made = core.routine_note("default", "Sol", "When you've gone quiet", "Ana is waiting on your reply")
+        gate.screen_safely(self.main, made, source="quiet")
+        self.assertEqual(made["z"], "drawer")
+        self.assertIn("Ana is waiting", trace.read(self.main)[-1]["titles"][0])
+
     def test_why_says_what_happened(self):
         proactive.set_level(self.main, "less")
         self.offer("Book the vet", profile="a")
@@ -122,6 +133,80 @@ class GateTests(unittest.TestCase):
         self.assertIn("duplicate", said)
         self.assertIn("loud", said)
         self.assertIn("nothing kept", trace.slash(self.main, ["zebra"]))
+
+
+class LearningAndWishTests(Base):
+    """R1b: cards taken or left alone, and standing wishes said in chat."""
+
+    def test_a_card_taken_is_recognised(self):
+        self.offer("Book the vet", profile="sol")
+        self.assertTrue(gate.took(self.main, "Do Book the vet"))
+        self.assertFalse(gate.took(self.main, "something else entirely"))
+        last = trace.read(self.main)[-1]
+        self.assertEqual((last["route"], last["sources"]), ("taken", ["agent:sol"]))
+        self.assertGreater(gate.lean(self.main, ["agent:sol"], time.time()), 0)
+
+    def test_a_source_left_alone_goes_quiet(self):
+        old = time.time() - 3 * 86400
+        for n in range(6):
+            trace.write(self.main, {"at": old + n, "route": "loud", "gated": True, "titles": [f"Old {n}"],
+                                    "sources": ["agent:nag"]})
+        self.offer("Yet another thing", profile="nag")
+        self.assertEqual(self.sent()["z"], "drawer")
+        self.assertEqual(trace.read(self.main)[-1]["code"], "learned")
+        self.offer("Something good", profile="fine")
+        self.assertNotIn("z", self.sent(), "another source isn't touched")
+
+    def test_mute_wish_needs_every_word_and_goes_on_dont_suggest_this(self):
+        said = gate.wish(self.main, "mute", "Santa Biatorbágy", "stop telling me about Santa events in Biatorbagy")
+        self.assertIn("kept", said)
+        self.assertIn("Santa Biatorbágy", ideas.blocked(self.main), "on Redde's own list, so the phone shows it")
+        self.assertIn("error", self.offer("Santa parade in Biatorbágy"), "every word: left out")
+        self.assertIn("sent", self.offer("Santa parade in Budaörs"), "only one word: still offered")
+
+    def test_a_wish_uses_only_words_they_said(self):
+        self.assertIn("error", gate.wish(self.main, "mute", "Christmas", "no more Santa stuff"))
+        self.assertIn("error", gate.wish(self.main, "mute", "Santa", "no more Santa", until="2001-01-01"))
+
+    def test_a_wish_ends(self):
+        gate.wish(self.main, "less", "concert", "fewer concert tips please", until="2099-01-01")
+        self.assertEqual(len(gate.wishes(self.main)), 1)
+        self.assertEqual(gate.wishes(self.main, now=4102531200), [], "after its end date")
+
+    def test_less_keeps_quiet_always_rings_past_the_budget(self):
+        (self.main / "redde-push").mkdir(exist_ok=True)
+        (self.main / "redde-push" / gate.FILE).write_text('{"budget": {"normal": 0}}')
+        gate.wish(self.main, "always", "parcel locker", "always tell me when the parcel locker has something")
+        gate.wish(self.main, "less", "concert", "fewer concert ideas")
+        self.offer("Parcel locker has your box", profile="a")
+        self.assertNotIn("z", self.sent())
+        self.assertEqual(trace.read(self.main)[-1]["code"], "wish_always")
+        self.offer("Concert on Friday", profile="b")
+        self.assertEqual(self.sent()["z"], "drawer")
+        self.assertEqual(trace.read(self.main)[-1]["code"], "wish_less")
+
+    def test_saves_get_receipts(self):
+        trace.saved(self.main, "redde_list", {"action": "add", "list": "Groceries", "items": ["milk"]}, '{"ok": true}')
+        trace.saved(self.main, "phone_files_read", {"path": "x"}, "{}")
+        trace.saved(self.main, "redde_fact", {"action": "add", "text": "x"}, '{"error": "no"}')
+        found = trace.why(self.main, "groceries")
+        self.assertEqual(len(found), 1)
+        self.assertIn("milk", found[0]["titles"][0])
+        self.assertEqual(len(trace.read(self.main)), 2, "only tools that save")
+        self.assertIn("not saved", trace.said(trace.read(self.main)[-1]))
+
+    def test_tools_are_offered(self):
+        tools = {}
+
+        class Ctx:
+            def register_tool(self, name, **kw):
+                tools[name] = kw
+
+        gate.register(Ctx(), lambda: self.main)
+        self.assertEqual(set(tools), {"redde_why", "redde_wish"})
+        answer = tools["redde_wish"]["handler"]({"effect": "less", "about": "vet", "quote": "less vet stuff"})
+        self.assertIn("kept", answer)
+        self.assertIn("budget", tools["redde_why"]["handler"]({}))
 
 
 if __name__ == "__main__":

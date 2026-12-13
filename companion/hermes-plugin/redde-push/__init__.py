@@ -438,6 +438,13 @@ def _on_turn(session_id: str = "", platform: str = "", turn_id: str = "", user_m
     except Exception:
         log.debug("redde-push: couldn't have redde_show announced", exc_info=True)
     try:
+        # fork: a card's request come back as the person's message: taken (gate.py, learning).
+        if platform not in NOBODYS and platform != "cron":
+            from . import gate
+            gate.took(calls.caller(_home())[1], user_message)
+    except Exception:
+        log.debug("redde-push: taken card check failed", exc_info=True)
+    try:
         # What the app said goes with this message (turnnote.py, 1.21.0): the reply language, the
         # units, where they are. First, as when it was written after the message itself.
         notes.append(turnnote.turn_note(calls.caller(_home())[1], session_id, user_message))
@@ -604,6 +611,12 @@ def _on_tool_done(tool_name: str = "", args=None, result=None, session_id: str =
         handoffs.keep(tool_name)
     except Exception:
         log.debug("redde-push: hand-off keep failed", exc_info=True)
+    try:
+        # fork: a receipt for what a tool saved for the person (trace.py), for redde_why.
+        from . import trace
+        trace.saved(calls.caller(_home())[1], tool_name, args, result)
+    except Exception:
+        log.debug("redde-push: save receipt failed", exc_info=True)
 
 
 def _on_request_error(session_id: str = "", platform: str = "", retryable=None, reason: str = "", status_code=None, error=None, **_) -> None:
@@ -1306,6 +1319,9 @@ def register(ctx) -> None:
     # Goals (goals.py): a plan on the Kanban board, check-ins, progress on the phone.
     goals.register(ctx, _home)
     facts.register(ctx, _home)   # things to keep in mind (1.36.0)
+    # fork: redde_why and redde_wish (gate.py).
+    from . import gate
+    gate.register(ctx, _home)
     # Lists (lists.py): to-do lists and the like, a tile each on the phone's Today row.
     lists.register(ctx, _home)
     # Email (mail.py): redde_mail while an account is set up, and one way to send.

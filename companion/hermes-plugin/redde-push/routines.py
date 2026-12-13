@@ -807,6 +807,10 @@ class Routines:
                 # fork: an idea job's written-out ideas through the gate too (gate.py).
                 from . import gate
                 gate.screen_safely(self.stores.root, made, source="job")
+            if made.get("k") == "routine" and str(made.get("t") or "").lower() == "when you've gone quiet" and targets:
+                # fork: Gone Quiet brings things up unasked: through the gate (gate.py).
+                from . import gate
+                gate.screen_safely(self.stores.root, made, source="quiet")
             if targets:
                 sent += self.send(targets, made)
         return sent
