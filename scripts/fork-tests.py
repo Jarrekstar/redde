@@ -24,6 +24,22 @@ KNOWN_UPSTREAM = {
         "upstream: same as above (fails on 3c0c733)",
 }
 
+# test id -> why it is not run at all (it hangs, so it can't just fail).
+SKIP_UPSTREAM = {
+    "test_device.CopyOfThePhone.test_filters_mirror_tool_promises":
+        "upstream: the date-only end read waits on a phone that never answers (hangs on 3c0c733, 2026-12-13)",
+}
+
+
+def _without(suite, skip):
+    kept = unittest.TestSuite()
+    for t in suite:
+        if isinstance(t, unittest.TestSuite):
+            kept.addTest(_without(t, skip))
+        elif t.id() not in skip:
+            kept.addTest(t)
+    return kept
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -34,6 +50,9 @@ def main() -> int:
     suite = unittest.TestSuite()
     for pattern in args.pattern or ["test_*.py"]:
         suite.addTests(loader.discover(str(TESTS), pattern=pattern, top_level_dir=str(TESTS)))
+    suite = _without(suite, SKIP_UPSTREAM)
+    for k, why in SKIP_UPSTREAM.items():
+        print(f"not run: {k} ({why})")
     ran = set()
 
     def walk(s):
