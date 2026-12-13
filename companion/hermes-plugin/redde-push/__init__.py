@@ -895,6 +895,10 @@ def _slash(raw_args: str = "") -> str:
         # fork: where they are, by which source, and errands waiting on a place (places.py).
         from . import places
         return places.slash(calls.caller(_home())[1], words[1:])
+    if words[:1] == ["people"]:
+        # fork: the people kept, their dates and who's gone quiet (people.py).
+        from . import people
+        return people.slash(calls.caller(_home())[1], words[1:])
     if words[:1] == ["household"]:
         # fork: home routines learned, offers lately (household.py).
         from . import household
@@ -1353,6 +1357,9 @@ def register(ctx) -> None:
     # fork: redde_errand (places.py): errands at a place, on their lists.
     from . import places
     places.register(ctx, _home)
+    # fork: redde_person (people.py): the people who matter, their dates.
+    from . import people
+    people.register(ctx, _home)
     # Lists (lists.py): to-do lists and the like, a tile each on the phone's Today row.
     lists.register(ctx, _home)
     # Email (mail.py): redde_mail while an account is set up, and one way to send.

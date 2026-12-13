@@ -618,6 +618,8 @@ class Routines:
                         places.look(self.stores.root, self.store)
                         from . import household   # fork: home routines offered when due (household.py)
                         household.look(self.stores.root, self.store)
+                        from . import people   # fork: dates, key people, in touch (people.py)
+                        people.look(self.stores.root, self.store)
             except Exception:
                 log.debug("redde-push: places failed", exc_info=True)
             try:
