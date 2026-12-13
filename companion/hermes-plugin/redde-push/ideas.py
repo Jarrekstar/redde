@@ -300,6 +300,7 @@ def offer(store: core.Store, home: Path, profile: str, name: str, ideas, now: fl
     # fork: the gate (gate.py): over today's budget or a repeat, quiet to the deck; fails open.
     # `kinds`: Follow-Through's, so dated ones pass ungated.
     gate.screen_safely(home, made, kinds, "redde" if dialed else "agent", now)
+    made.setdefault("m", uuid.uuid4().hex[:12])   # fork: one note id on every device, so it can be cleared (rules.py)
     away = made if made.get("z") else {**made, "z": "away"}   # (the devices not in use, quietly: 1.42.0)
     sends = [(d, made) for d in store.where_you_are(phones, "ideas")] + [(d, away) for d in store.elsewhere(phones, "ideas")]
     sent = 0
@@ -317,7 +318,7 @@ def offer(store: core.Store, home: Path, profile: str, name: str, ideas, now: fl
                          "instead, or try later."}
     remember(home, profile, now)
     return {"sent": f"{len(kept)} idea{'s' if len(kept) != 1 else ''} are on their iPhone. Nothing more to do now: "
-                    "one they take comes back to you as their message.", "phones": sent}
+                    "one they take comes back to you as their message.", "phones": sent, "note": made.get("m")}   # fork: note id
 
 
 def register(ctx, home_of, store_in) -> None:

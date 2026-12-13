@@ -35,6 +35,7 @@ CODES = {
     "wish_more": "they asked for more of these: rang past the day's budget",
     "wish_always": "they asked always to hear of these: rang whatever the budget",
     "taken": "they took this card",
+    "screen": "a rule's card meant for the deck only: quiet",
     "saved": "saved by a tool",
 }
 

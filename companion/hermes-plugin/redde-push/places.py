@@ -580,6 +580,9 @@ def look(home: Path, store, now: float | None = None) -> int:
     from . import ideas
     now = time.time() if now is None else now
     state = load(home)
+    from . import home as sensed
+    if now - float(sensed.load(home).get("read_at") or 0) < HA_EVERY_S:
+        state["ha_read_at"] = now   # (home.py just read HA's states, these included)
     if now - float(state.get("ha_read_at") or 0) >= HA_EVERY_S:
         with changing(home) as fresh:
             fresh["ha_read_at"] = now
