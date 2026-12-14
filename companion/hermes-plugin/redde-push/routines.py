@@ -603,6 +603,12 @@ class Routines:
             except Exception:
                 log.debug("redde-push: follow-through failed", exc_info=True)
             try:
+                # fork: scheduled runs' prompts hidden in their transcripts, every profile (cronhide.py).
+                from . import cronhide
+                cronhide.sweep(self.stores.root)
+            except Exception:
+                log.debug("redde-push: hiding cron prompts failed", exc_info=True)
+            try:
                 # fork: the car, from TeslaMate's MQTT (car.py): its own thread, one process.
                 if self.store.devices:
                     from . import car

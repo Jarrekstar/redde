@@ -158,6 +158,15 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
   list "Errands (from Mr. Frog)" ("title (at place)"; re-place with redde_errand); open watches →
   list "Watches to set up again (from Mr. Frog)". Idempotent. Promises stay (Follow-Through rereads mail).
 
+## Cron prompts hidden (2026-12-14)
+
+- Hermes stores a cron run's prompt (with its "[IMPORTANT: You are running as a scheduled cron job" preamble)
+  as a plain user row in the run's session; Redde (like Conduit) draws it as the person's bubble.
+- `cronhide.py`: sets `display_kind = 'hidden'` on the run's first user row (+ any preamble row) in that
+  profile's `state.db` (Redde skips hidden user rows; the model still reads them), and titles runs titled by
+  their prompt "<job name> · <date>". On `post_llm_call` for platform cron, and a 2-day sweep each loop pass.
+  Guard test: `tests/test_cronhide.py` (no cron prompt left visible after a sweep).
+
 ## Next
 
 - R6d done: `tests/eval/judge_cases.jsonl` (Frog's labeled cases + generic/stale/timely ones);
@@ -170,6 +179,7 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 
 ## Log
 
+- 2026-12-14: cronhide.py: cron runs' prompts marked display_kind hidden + runs titled by job (Zoltan: only the reply, never the prompt).
 - 2026-12-13: R6d: judge eval set, scripts/fork-eval.py, tests/test_judge_eval.py. R6b+c merged (#13).
 - 2026-12-13: R6b+c: status.py, importfrog.py + tests. R6a merged (#12).
 - 2026-12-13: R6a: briefings.py, tests/test_briefings.py. R5c merged (#11).

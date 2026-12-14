@@ -360,6 +360,12 @@ def _on_reply(session_id: str = "", assistant_response: str = "", platform: str 
         waiting.forget(session_id)
         # A scheduled run's quiet answer ([SILENT], a watch's NOTHING NEW, "No change."), which
         # Hermes doesn't deliver, isn't pushed as a reply either, under Notify All (issue 55).
+        if platform == "cron":   # fork: the run's prompt out of sight in its transcript (cronhide.py)
+            try:
+                from . import cronhide
+                cronhide.tidy(_home(), session_id)
+            except Exception:
+                log.debug("redde-push: hiding a run's prompt failed", exc_info=True)
         if platform == "cron" and isinstance(assistant_response, str) and (
                 routines.settle(assistant_response)[1] or watches.quiet(assistant_response)):
             return
