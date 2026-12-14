@@ -3,6 +3,11 @@
 What changed in each version of the Redde plugin (`redde-push`). Redde offers an update, in
 Settings › Redde Plugin, to a Hermes whose plugin is older than the one the app goes with.
 
+## 1.66.1 (2026-12-14)
+
+- A profile can register Redde's tools and safety gates without also starting a second set of
+  notification hooks, middleware or watchers. The default profile's full mode is unchanged.
+
 ## 1.66.0 (2026-12-11)
 
 - A map card can be a trip: a route with stops on the way (`via`, in order, up to 10), as for a

@@ -49,6 +49,24 @@ kept: they live beside the plugin, not in it. (`hermes plugins update redde-push
 one that came out of a folder of a repository.) What each version changed is in
 [CHANGELOG.md](CHANGELOG.md).
 
+## Tools in a separate profile
+
+On a Hermes version with profile-scoped plugin managers, the owner may set
+`plugins.entries.redde-push.settings.mode: tools_only` in a profile's config and enable
+the same plugin there. The default is `full`; an unknown mode fails to load. Tools-only
+registers no notification, lifecycle, middleware, watcher, command or API-route handlers.
+It **does** retain the mail and inter-agent handoff approval gates in that profile: each
+Hermes profile has its own hook registry, so relying on the main profile's gates would be
+unsafe. The main profile must remain in full mode for notifications and app routes.
+
+This is not a data-permission boundary: the same Redde tools are registered, including
+phone, mail, calls and work tools, subject to their own availability checks. Several resolve
+to the main home's Redde stores. Enable it only for an owner-authorized profile, never a
+teammate by default. Some turn-dependent features still rely on full-mode lifecycle hooks;
+registration alone does not guarantee every Redde feature behaves as it does in full mode.
+Existing conversations keep their starting tool list, and a running gateway or dashboard
+may retain previously imported plugin code until separately restarted. Do not pair again.
+
 ## Commands
 
 | | |

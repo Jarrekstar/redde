@@ -381,7 +381,7 @@ WISH_DESCRIPTION = (
     "only words they said; keep it as narrow as they were. Only for what they said in this chat, never a guess.")
 
 
-def register(ctx, home_of) -> None:
+def register(ctx, home_of, *, auxiliary=True) -> None:
     """Offers `redde_why` and `redde_wish`. Kept in the main home, whichever bot asks."""
     from .calls import caller
 
@@ -399,11 +399,12 @@ def register(ctx, home_of) -> None:
         return json.dumps(wish(root, str(args.get("effect") or ""), str(args.get("about") or ""),
                                str(args.get("quote") or ""), str(args.get("until") or "")), ensure_ascii=False)
 
-    try:   # fork: the judge's own helper model (judge.py), in Redde's Helper models list
-        ctx.register_auxiliary_task("redde_judge", display_name="Redde judge",
-                                    description="Second look before an unasked idea rings the phone (cheap model)")
-    except Exception:
-        log.debug("redde-push: no helper model slot for the judge", exc_info=True)
+    if auxiliary:
+        try:   # fork: the judge's own helper model (judge.py), in Redde's Helper models list
+            ctx.register_auxiliary_task("redde_judge", display_name="Redde judge",
+                                        description="Second look before an unasked idea rings the phone (cheap model)")
+        except Exception:
+            log.debug("redde-push: no helper model slot for the judge", exc_info=True)
     ctx.register_tool(name=WHY_TOOL, toolset=TOOLSET, emoji="🧾", handler=why_handle, schema={
         "name": WHY_TOOL, "description": WHY_DESCRIPTION,
         "parameters": {"type": "object", "properties": {

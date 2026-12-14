@@ -624,6 +624,86 @@ class WaitingTests(unittest.TestCase):
         waiting.forget("s1")
 
 
+class RegistrationModeTests(unittest.TestCase):
+    def test_tools_only_keeps_approval_hooks_in_its_profile(self):
+        class Context:
+            def __init__(self):
+                self.events = []
+            def get_config(self, key, default=None):
+                return "tools_only"
+            def __getattr__(self, name):
+                if name.startswith("register_"):
+                    return lambda *args, **kwargs: self.events.append((name, args, kwargs))
+                raise AttributeError(name)
+        ctx = Context()
+        with tempfile.TemporaryDirectory() as home, \
+             unittest.mock.patch.object(plugin, "_home", return_value=Path(home)):
+            plugin.register(ctx)
+        hooks = [event[1][0] for event in ctx.events if event[0] == "register_hook"]
+        self.assertEqual(hooks, ["pre_tool_call", "pre_tool_call"])
+
+    def test_default_and_tools_only_offer_same_tools_and_preserve_safety_gates(self):
+        class Context:
+            def __init__(self, mode):
+                self.mode, self.events = mode, []
+            def get_config(self, key, default=None):
+                return self.mode if self.mode is not None else default
+            def __getattr__(self, name):
+                if name.startswith("register_"):
+                    return lambda *args, **kwargs: self.events.append((name, args, kwargs))
+                raise AttributeError(name)
+
+        full, limited = Context(None), Context("tools_only")
+        with tempfile.TemporaryDirectory() as home, \
+             unittest.mock.patch.object(plugin, "_home", return_value=Path(home)), \
+             unittest.mock.patch.object(plugin, "_follow_group_chats_if_any"), \
+             unittest.mock.patch.object(plugin, "_watch_schedules"):
+            plugin.register(full)
+            plugin.register(limited)
+            tool_names = lambda c: {kw["name"] for method, _, kw in c.events if method == "register_tool"}
+            self.assertEqual(tool_names(full), tool_names(limited))
+            hooks = [args[1] for method, args, _ in full.events if method == "register_hook"]
+            mail_gate = next(h for h in hooks if h.__module__.endswith(".mail"))
+            asks_gate = next(h for h in hooks if h.__module__.endswith(".asks"))
+            self.assertEqual(asks_gate(tool_name="message_agent", args={"target": "x", "message": "do"})["action"], "approve")
+            self.assertEqual(mail_gate(tool_name="redde_mail", args={"action": "send"})["action"], "approve")
+            self.assertIsNone(mail_gate(tool_name="read_file", args={}))
+
+    def test_unknown_mode_is_rejected_without_registrations(self):
+        class Context:
+            def get_config(self, key, default=None):
+                return "tools-onyl"
+            def __getattr__(self, name):
+                raise AssertionError(f"unexpected registration: {name}")
+        with self.assertRaises(ValueError):
+            plugin.register(Context())
+
+    def test_tools_only_registers_tools_without_background_or_hooks(self):
+        class Context:
+            def __init__(self):
+                self.events = []
+            def get_config(self, key, default=None):
+                return "tools_only" if key == "mode" else default
+            def __getattr__(self, name):
+                if name.startswith("register_"):
+                    return lambda *args, **kwargs: self.events.append((name, args, kwargs))
+                raise AttributeError(name)
+
+        ctx = Context()
+        with tempfile.TemporaryDirectory() as home, \
+             unittest.mock.patch.object(plugin, "_home", return_value=Path(home)), \
+             unittest.mock.patch.object(plugin, "_follow_group_chats_if_any") as groups, \
+             unittest.mock.patch.object(plugin, "_watch_schedules") as schedules:
+            plugin.register(ctx)
+        names = {event[2].get("name") for event in ctx.events if event[0] == "register_tool"}
+        self.assertIn("redde_show", names)
+        self.assertIn("redde_list", names)
+        self.assertTrue(names)
+        self.assertEqual({event[0] for event in ctx.events}, {"register_tool", "register_hook"})
+        groups.assert_not_called()
+        schedules.assert_not_called()
+
+
 class HookTests(unittest.TestCase):
     """The functions Hermes calls, with the payloads stock Hermes 0.21 hands them."""
 
@@ -664,6 +744,9 @@ class HookTests(unittest.TestCase):
         registered = {}
 
         class Ctx:
+            def get_config(self, key, default=None):
+                return default
+
             def __getattr__(self, name):
                 return lambda *args, **kwargs: None
 

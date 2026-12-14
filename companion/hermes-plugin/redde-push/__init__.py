@@ -1305,6 +1305,13 @@ def _dispatch(name: str, args: dict) -> str:
 
 def register(ctx) -> None:
     global _plugin_ctx
+    get_config = getattr(ctx, "get_config", None)
+    mode = get_config("mode", "full") if callable(get_config) else "full"
+    if mode not in ("full", "tools_only"):
+        raise ValueError(f"redde-push: unsupported mode {mode!r}")
+    if mode == "tools_only":
+        _register_tools(ctx, tools_only=True)
+        return
     _plugin_ctx = ctx
     ctx.register_hook("on_session_start", _remember_platform)
     ctx.register_hook("pre_llm_call", _on_turn)
@@ -1351,6 +1358,24 @@ def register(ctx) -> None:
             register_rpc("command", _rpc_command)
         except Exception:
             log.debug("redde-push: no socket method", exc_info=True)
+    _register_tools(ctx)
+    # The app's way to these commands over the Hermes API, with no Dashboard (work_runs.py, 1.23.0).
+    register_handler = getattr(ctx, "register_platform_handler", None)
+    if callable(register_handler):
+        try:
+            register_handler("api_server", work_runs.wire(_slash))
+        except Exception:
+            log.debug("redde-push: no route on the Hermes API", exc_info=True)
+        try:
+            register_handler("api_server", model_settings.wire())
+        except Exception:
+            log.debug("redde-push: no models route on the Hermes API", exc_info=True)
+    ctx.register_cli_command("redde-push", "Notifications on your iPhone, iPad or Mac from Redde", _cli_setup, _cli)
+    _follow_group_chats_if_any()
+    _watch_schedules()
+
+
+def _register_tools(ctx, *, tools_only=False) -> None:
     # Phone tools (device.py): offered to the agent only for what the phone has turned on.
     phone_tools.register(ctx, lambda: phone_tools.Phone(_home()), to_widget=_to_widget)
     # Calls (calls.py): the agent rings the phone, if the phone takes calls from it.
@@ -1370,7 +1395,7 @@ def register(ctx) -> None:
     facts.register(ctx, _home)   # things to keep in mind (1.36.0)
     # fork: redde_why and redde_wish (gate.py).
     from . import gate
-    gate.register(ctx, _home)
+    gate.register(ctx, _home, auxiliary=not tools_only)
     # fork: redde_errand (places.py): errands at a place, on their lists.
     from . import places
     places.register(ctx, _home)
@@ -1385,20 +1410,5 @@ def register(ctx) -> None:
     asks.register(ctx, _home)
     # Workstreams (work.py): a job handed to a hidden chat of the agent's own.
     work.register(ctx, _home, lambda home: calls.caller(home)[0], lambda session: _platforms.get(session, ""))
-    # The app's way to these commands over the Hermes API, with no Dashboard (work_runs.py, 1.23.0).
-    register_handler = getattr(ctx, "register_platform_handler", None)
-    if callable(register_handler):
-        try:
-            register_handler("api_server", work_runs.wire(_slash))
-        except Exception:
-            log.debug("redde-push: no route on the Hermes API", exc_info=True)
-        # Models & providers over the Hermes API (models.py, 1.26.0): what the Dashboard's settings do.
-        try:
-            register_handler("api_server", model_settings.wire())
-        except Exception:
-            log.debug("redde-push: no models route on the Hermes API", exc_info=True)
     # Keys a bot asks for (keys.py): pasted into a card in Redde, straight into the profile's .env.
     keys.register(ctx, _home, _store_in, lambda home, profile: routines.Stores(calls.caller(home)[1]).name(home, profile))
-    ctx.register_cli_command("redde-push", "Notifications on your iPhone, iPad or Mac from Redde", _cli_setup, _cli)
-    _follow_group_chats_if_any()
-    _watch_schedules()
