@@ -44,11 +44,12 @@ marked `# fork:` and listed here, so a merge conflict is easy to place.
 | `redde-push/plugin.yaml` | tools `redde_why`, `redde_wish`, `redde_errand` |
 | `redde-push/routines.py` (loop) | `rules.look` (senses the home) then `places.look` each pass, under the places lock |
 | `redde-push/routines.py` (loop) | `car.start` (TeslaMate thread, once per process) |
-| `redde-push/routines.py` (loop) | `household.look`, `people.look` after `places.look` |
+| `redde-push/routines.py` (loop) | `household.look`, `people.look` after `places.look`; `cronhide.sweep` |
+| `redde-push/__init__.py` (`_on_reply`) | `cronhide.tidy` for a cron run's session |
 | `redde-push/routines.py` (watch finds) | `watchrules.check` before a find is sent: held, quiet or sent |
 | `redde-push/watches.py` | `set_up` returns the watch id; `keep_an_eye_on` takes `must` and `watch` |
 
-Fork-only modules: `gate.py` (gate + budget), `trace.py` (receipts), `places.py` (location fusion, errands, area history), `watchrules.py` (watch requirements, revisions), `recipes.py` (watch search recipes), `home.py` (HA states, zones, host health as facts), `rules.py` + `rules_default.json` (the home's rules), `car.py` (TeslaMate MQTT), `household.py` (home routine offers), `judge.py` (model second look in the gate), `redact.py`, `people.py` (people, dates, in touch), `mind.py` (idea runs' context and rules), `briefings.py` (wrap-up: held back, health), `status.py` (`/redde-push fork`), `importfrog.py` (one-off Frog import). Fork-only files: `FORK.md`, `docs/fork-progress.md`, `.github/workflows/fork-ci.yml`, `scripts/fork-eval.py`, `tests/eval/`,
+Fork-only modules: `gate.py` (gate + budget), `trace.py` (receipts), `places.py` (location fusion, errands, area history), `watchrules.py` (watch requirements, revisions), `recipes.py` (watch search recipes), `home.py` (HA states, zones, host health as facts), `rules.py` + `rules_default.json` (the home's rules), `car.py` (TeslaMate MQTT), `household.py` (home routine offers), `judge.py` (model second look in the gate), `redact.py`, `people.py` (people, dates, in touch), `mind.py` (idea runs' context and rules), `briefings.py` (wrap-up: held back, health), `status.py` (`/redde-push fork`), `importfrog.py` (one-off Frog import), `cronhide.py` (cron prompts hidden in run transcripts). Fork-only files: `FORK.md`, `docs/fork-progress.md`, `.github/workflows/fork-ci.yml`, `scripts/fork-eval.py`, `tests/eval/`,
 `scripts/fork-tests.py`.
 
 ## CI
