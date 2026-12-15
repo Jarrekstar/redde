@@ -439,7 +439,14 @@ def cards_for(errand: dict) -> list[dict]:
         text = str(item.get("text") or "")
         list_name = str(item.get("list") or "Parcel pickups")
         parcel = item.get("parcel") if isinstance(item.get("parcel"), dict) else None
-        if parcel:
+        if parcel and parcel.get("title"):
+            # fork: parcels.py writes the card itself (courier, item or sender, locker, code, COD, deadline).
+            why = str(parcel.get("why") or "")
+            if len(why) + len(place) + 6 <= 120:
+                why = f"{why} · at {place}" if why else f"At {place}"
+            cards.append({"title": str(parcel["title"])[:60], "why": why[:120],
+                          "request": f"Picked up at {place}: check off {text} on {list_name}"[:300]})
+        elif parcel:
             courier = parcel.get("courier") or "Parcel"
             code = parcel.get("code")
             auth = parcel.get("auth_code")

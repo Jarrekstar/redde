@@ -1,19 +1,25 @@
 """Parcel pickups from courier mail (fork, 2026-12-15: parcel pickups should reach the person by
 themselves, at the right place).
 
-Recognises Hungarian and English courier mails — including forwarded mails — from FOXPOST (A-BOX
-and Z-BOX), GLS, Alza/AlzaBox, Packeta, DPD, and MPL:
+Mails are read by `parcellayouts.py`, a generic engine driven by layout descriptors (data:
+`parcel_layouts.json`, plus the owner's override in `redde-push/parcel_layouts.json`). This
+module keeps what was read and acts on it:
 
-- **Ready at locker**: extracts courier, item/sender, locker name, address, coordinates (if in the
-  mail, else geocoded via `places.pin`), opening code, FOXPOST Z-BOX COD authentication code (kept
-  separate and clearly labelled, never shown as the opening code), COD amount, and pickup deadline.
-  Creates or updates one place-pinned errand per locker cluster (within `places.RADIUS_M`, so
-  lockers in the same retail park share one errand and one arrival notification).
-- **Pre-notice / planned delivery** (no opening code): tracked as `waiting`; never creates a
-  reminder with a blank code and never invents a code.
-- **Collected / delivered** mail (or manual tick-off): marks the parcel collected and ticks off its
-  errand item.
-- **Expired**: `sweep()` ticks off parcels past their pickup deadline so stale ones never linger.
+- **ready** (opening code, locker, deadline all read) and **ready_unpaid** (FOXPOST Z-BOX cash on
+  delivery: a payment authentication code, the opening code follows after payment): one item on
+  Redde's "Parcel pickups" list, pinned to the locker's place; lockers in the same retail park share
+  one errand, so one visit gives one arrival notification with every parcel in it.
+- **waiting** (pre-notice, planned delivery) and **home_delivery** (a courier coming to the door;
+  its PIN is for the driver): tracked, never a reminder.
+- **collected**, or past the pickup deadline (`sweep`): ticked off, so they drop away.
+- **unreadable**: a known courier's parcel mail the descriptors can't read (no code, no deadline…).
+  Never a reminder with a blank field, never a guessed code. One plain alert per new layout
+  (fingerprint), sent by `tend` from the routines loop; then, unless switched off, self-repair
+  (`parcelrepair.py`) asks the model for a corrected descriptor and only uses it if every test
+  mail still reads correctly.
+
+The same mail twice changes nothing; a follow-up (Z-BOX opening code after payment) updates its
+parcel in place, matched on the courier's parcel id. Nothing the owner reads carries an internal id.
 
 State in the main home's `redde-push/parcels.json`; errands on Redde's "Parcel pickups" list.
 """
@@ -26,9 +32,9 @@ import os
 import re
 import time
 from contextlib import contextmanager
-from datetime import date, datetime
 from pathlib import Path
 
+from . import parcellayouts as engine
 from . import places
 
 log = logging.getLogger("redde_push")
@@ -37,139 +43,15 @@ FILE = "parcels.json"
 LIST_TITLE = "Parcel pickups"
 SEEN_KEEP = 500
 PARCEL_KEEP = 200
-
-# ---- courier detection --------------------------------------------------------------------------
-
-COURIERS: tuple[tuple[str, re.Pattern], ...] = (
-    ("AlzaBox", re.compile(r"\balza\s*box|@alza\.(?:hu|cz|sk|de|at)\b|\balza\.hu\b", re.I)),
-    ("FOXPOST", re.compile(r"\bfoxpost|@foxpost\.hu\b|\ba-box", re.I)),
-    ("GLS", re.compile(r"\bgls\b|@gls-(?:group|hungary)\.", re.I)),
-    ("Packeta", re.compile(r"\bpacketa|\bcsomagk[üu]ld[őo]|@packeta\.|\bz-point", re.I)),
-    ("DPD", re.compile(r"\bdpd\b|@dpd\.", re.I)),
-    ("MPL", re.compile(r"\bmpl\b|\bmagyar posta|\bpostapont|@posta\.hu\b", re.I)),
-)
-
-_PARCELISH = re.compile(
-    r"\b(?:csomag|automata|csomagautomata|csomagpont|foxpost|alzabox|alza\s*box|gls\b|packeta|"
-    r"z-?box|a-?box|dpd\b|mpl\b|postapont|nyit[óo]\s*k[óo]d|[áa]tv[ée]teli\s*k[óo]d|hiteles[íi]t[őo]\s*k[óo]d|"
-    r"ut[áa]nv[ée]t|parcel|locker|pickup\s*code|opening\s*code)",
-    re.I,
-)
-
-# ---- status classification ----------------------------------------------------------------------
-
-_COLLECTED = re.compile(
-    r"\b(?:sikeresen\s+[áa]tvett(?:ed|e|\w*)|csomag(?:od|j[áa]t)?\s+[áa]tvett(?:ed|e)|"
-    r"[áa]tv[ée]tel\s+megt[öo]rt[ée]nt|k[öo]sz[öo]nj[üu]k,\s*hogy\s+[áa]tvetted|"
-    r"sikeres\s+k[ée]zbes[íi]t[ée]s|sikeresen\s+k[ée]zbes[íi]tett[üu]k|"
-    r"[áa]tv[ée]ve\b|k[ée]zbes[íi]tve\b|"
-    r"has\s+been\s+(?:delivered|collected|picked\s+up)|parcel\s+(?:collected|picked\s+up|delivered)|"
-    r"successfully\s+(?:collected|picked\s+up|delivered))\b",
-    re.I,
-)
-_NOT_COLLECTED = re.compile(
-    r"\b(?:[áa]tvehet[őo]|[áa]tv[ée]telre\s+v[áa]r|k[ée]zbes[íi]t[ée]s\s+v[áa]rhat[óo]|"
-    r"tervezett\s+k[ée]zbes[íi]t[ée]s|delivery\s+planned|ready\s+for\s+(?:pickup|collection))\b",
-    re.I,
-)
-_WAITING = re.compile(
-    r"\b(?:el[őo][ée]rtes[íi]t[őo]|el[őo][ée]rtes[íi]t[ée]s|m[ée]g\s+nem\s+adta\s+[áa]t|"
-    r"adatai?\s+meg[ée]rkeztek|felad[áa]s\s+alatt|sz[áa]ll[íi]t[áa]s\s+alatt|"
-    r"k[ée]zbes[íi]t[ée]s\s+v[áa]rhat[óo]|tervezett\s+k[ée]zbes[íi]t[ée]s|"
-    r"delivery\s+planned|pre-?notice|not\s+yet\s+handed\s+over|handed\s+over\s+to|"
-    r"on\s+its\s+way|[úu]ton\s+van|hamarosan\s+[ée]rkezik)\b",
-    re.I,
-)
-_READY = re.compile(
-    r"\b(?:meg[ée]rkezett|[áa]tvehet[őo]|[áa]tv[ée]telre\s+v[áa]r|behelyezt[üu]k|elhelyezt[üu]k|"
-    r"v[áa]r\s+r[áa]d|ready\s+for\s+(?:pickup|collection)|arrived\s+at|"
-    r"nyit[óo]\s*k[óo]d|[áa]tv[ée]teli\s*k[óo]d|hiteles[íi]t[őo]\s*k[óo]d|"
-    r"opening\s*code|pickup\s*code)\b",
-    re.I,
-)
-
-# ---- field extraction ---------------------------------------------------------------------------
-
-_AUTH_CODE = re.compile(
-    r"(?:hiteles[íi]t[őo]\s*k[óo]d(?:od|ja)?|fizet[ée]si\s*(?:hiteles[íi]t[őo]\s*)?k[óo]d|"
-    r"authentication\s*code|auth\s*code)\s*[:=\-–]?\s*\*{0,2}\s*([A-Z0-9]{4,12})\b",
-    re.I,
-)
-_OPEN_CODE = re.compile(
-    r"(?:nyit[óo]\s*k[óo]d(?:od|ja)?|[áa]tv[ée]teli\s*k[óo]d(?:od|ja)?|rekesznyit[óo]\s*k[óo]d|"
-    r"opening\s*code|pickup\s*code|collection\s*code|pin\s*(?:k[óo]d|code))\s*[:=\-–]?\s*\*{0,2}\s*([A-Z0-9]{4,12})\b",
-    re.I,
-)
-_COD = re.compile(
-    r"(?:ut[áa]nv[ée]t(?:eli\s*[öo]sszeg)?|fizetend[őo](?:\s*[öo]sszeg)?|cash\s*on\s*delivery|\bcod\b)"
-    r"\s*[:=\-–]?\s*(\d{1,3}(?:[\s.,]\d{3})+|\d{2,6})(?:\s*(?:[.,]\d{2}))?\s*(Ft|HUF|EUR|€)",
-    re.I,
-)
-_COD_REV = re.compile(
-    r"(\d{1,3}(?:[\s.,]\d{3})+|\d{2,6})\s*(Ft|HUF|EUR|€)\s*(?:ut[áa]nv[ée]t|fizetend[őo])",
-    re.I,
-)
-_TRACKING = re.compile(
-    r"(?:csomagsz[áa]m|k[üu]ldem[ée]ny(?:sz[áa]m|\s*azonos[íi]t[óo])|rendel[ée]s(?:sz[áa]m|\s*azonos[íi]t[óo])|"
-    r"tracking(?:\s*(?:number|no\.?|id|#))?|parcel\s*(?:number|no\.?|id|#)|order\s*(?:number|no\.?|#))"
-    r"\s*[:=#\-]?\s*([A-Z0-9][A-Z0-9_-]{5,24})\b",
-    re.I,
-)
-_LOCKER_LABEL = re.compile(
-    r"(?:csomagautomata|automata|[áa]tv[ée]teli\s*pont|helysz[íi]n|box\s*neve|locker|pickup\s*point)"
-    r"\s*[:\-–]\s*([^\n]{3,90})",
-    re.I,
-)
-_LOCKER_INLINE = re.compile(
-    r"\b((?:AlzaBox|FOXPOST\s+[AZ]-BOX|GLS\s+(?:Csomag)?Automata|GLS\s+CsomagPont|"
-    r"Packeta\s+Z-?BOX|DPD\s+Pickup|MPL\s+Csomagautomata)[^\n,;]{0,60})",
-    re.I,
-)
-_ADDRESS_LABEL = re.compile(
-    r"(?:c[íi]m(?:e)?|address|automata\s*c[íi]me)\s*[:\-–]\s*([^\n]{5,120})",
-    re.I,
-)
-_HU_ADDRESS = re.compile(
-    r"\b(\d{4}\s+[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű.-]+(?:\s+[A-ZÁÉÍÓÖŐÚÜŰ][a-záéíóöőúüű.-]+)?,?\s+"
-    r"[A-ZÁÉÍÓÖŐÚÜŰa-záéíóöőúüű0-9.\- ]{3,60}?(?:[úu]t(?:ca|ja)?|t[ée]r|k[öo]r[úu]t|s[ée]t[áa]ny|fasor|d[űu]l[őo])"
-    r"\s*\d+[A-Za-z0-9/\-–.]*)",
-)
-_SENDER_LABEL = re.compile(
-    r"(?:felad[óo]|webshop|bolt|keresked[őo]|elad[óo]|sender|shop|from\s+shop)\s*[:\-–]\s*([^\n<]{2,60})",
-    re.I,
-)
-_COORDS = (
-    re.compile(r"[?&](?:q|ll|destination|query)=(-?\d{1,2}\.\d{3,8})[,%2C\s]+(-?\d{1,3}\.\d{3,8})", re.I),
-    re.compile(r"@(-?\d{1,2}\.\d{3,8}),(-?\d{1,3}\.\d{3,8})\b"),
-    re.compile(r"\blat(?:itude)?\s*[:=]\s*(-?\d{1,2}\.\d{3,8})[^\n]{0,20}\blon(?:gitude|g)?\s*[:=]\s*(-?\d{1,3}\.\d{3,8})", re.I),
-)
-_DEADLINE_CUE = re.compile(
-    r"(?:hat[áa]rid[őo]|eddig\s*(?:vehet[őo]\s*[áa]t|[áa]tvehet[őo])|[áa]tvehet[őo]\s*(?:eddig|legk[ée]s[őo]bb)?|"
-    r"t[áa]rol[áa]si\s*id[őo]|meg[őo]rz[ée]si\s*id[őo]|legk[ée]s[őo]bb|"
-    r"pickup\s*(?:by|until|deadline)|collect\s*(?:by|until)|stored\s*until|deadline|until)",
-    re.I,
-)
-_MONTHS = {
-    "jan": 1, "januar": 1, "january": 1,
-    "feb": 2, "februar": 2, "february": 2,
-    "mar": 3, "marcius": 3, "march": 3,
-    "apr": 4, "aprilis": 4, "april": 4,
-    "maj": 5, "majus": 5, "may": 5,
-    "jun": 6, "junius": 6, "june": 6,
-    "jul": 7, "julius": 7, "july": 7,
-    "aug": 8, "augusztus": 8, "august": 8,
-    "szept": 9, "sep": 9, "szeptember": 9, "september": 9,
-    "okt": 10, "oct": 10, "oktober": 10, "october": 10,
-    "nov": 11, "november": 11,
-    "dec": 12, "december": 12,
-}
-_DATE_YMD = re.compile(r"(20\d{2})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})\.?(?:\s+(\d{1,2}):(\d{2}))?")
-_DATE_MD = re.compile(r"\b(\d{1,2})\.\s*(\d{1,2})\.(?:\s+(\d{1,2}):(\d{2}))?")
-_DATE_MONTH = re.compile(
-    r"\b(?:(20\d{2})\.?\s+)?([A-Za-zÁÉÍÓÖŐÚÜŰáéíóöőúüű]{3,12})\.?\s+(\d{1,2})\.?(?:\s+(\d{1,2}):(\d{2}))?"
-    r"|\b(\d{1,2})\.?\s+([A-Za-zÁÉÍÓÖŐÚÜŰáéíóöőúüű]{3,12})\.?(?:\s+(20\d{2}))?(?:\s+(\d{1,2}):(\d{2}))?"
-)
-_FWD_PREFIX = re.compile(r"^(?:(?:re|fwd?|fw|tov[áa]bb[íi]t[áa]s)\s*:\s*)+", re.I)
+DRIFT_KEEP = 50
+LOG_KEEP = 30
+#: Between two "couldn't read" alerts about the same courier (a second new layout within this
+#: time is covered by the first alert; it is still listed in `/redde-push parcels status`).
+ALERT_COOLDOWN_S = 6 * 3600
+#: How much of an unreadable mail is kept for self-repair (and dropped once it is resolved).
+KEEP_TEXT = 8000
+OPEN = ("ready", "ready_unpaid")
+REMINDED = ("ready", "ready_unpaid")
 
 
 # ---- store --------------------------------------------------------------------------------------
@@ -198,12 +80,14 @@ def load(home: Path) -> dict:
     try:
         kept = json.loads(_path(home).read_text())
         if isinstance(kept, dict):
-            kept.setdefault("parcels", {})
-            kept.setdefault("seen_mails", [])
+            for key, empty in (("parcels", {}), ("seen_mails", []), ("drift", {}), ("outbox", []),
+                               ("layout_log", []), ("settings", {}), ("repair_budget", {})):
+                kept.setdefault(key, empty)
             return kept
     except Exception:
         pass
-    return {"parcels": {}, "seen_mails": []}
+    return {"parcels": {}, "seen_mails": [], "drift": {}, "outbox": [], "layout_log": [], "settings": {},
+            "repair_budget": {}}
 
 
 def _save(home: Path, state: dict) -> None:
@@ -216,258 +100,142 @@ def _save(home: Path, state: dict) -> None:
     seen = state.get("seen_mails") or []
     if len(seen) > SEEN_KEEP:
         state["seen_mails"] = seen[-SEEN_KEEP:]
+    drift = state.get("drift") or {}
+    if len(drift) > DRIFT_KEEP:
+        state["drift"] = dict(sorted(drift.items(), key=lambda kv: float(kv[1].get("first_seen") or 0))[-DRIFT_KEEP:])
+    state["layout_log"] = (state.get("layout_log") or [])[-LOG_KEEP:]
     tmp = path.with_suffix(".new")
     tmp.write_text(json.dumps(state, ensure_ascii=False, indent=1))
     os.chmod(tmp, 0o600)
     tmp.replace(path)
 
 
-# ---- parsing ------------------------------------------------------------------------------------
+def self_repair_on(state: dict) -> bool:
+    return (state.get("settings") or {}).get("self_repair", True) is not False
 
-def detect_courier(message: dict, text: str) -> str | None:
-    """Returns canonical courier name (AlzaBox, FOXPOST, GLS, Packeta, DPD, MPL) or None."""
-    subject = str(message.get("subject") or "")
-    sender = f"{message.get('from') or ''} {message.get('address') or ''}"
-    combined = f"{sender}\n{subject}\n{(text or '')[:3000]}"
-    if not _PARCELISH.search(combined):
+
+# ---- reading ------------------------------------------------------------------------------------
+
+def parse(message: dict, text: str, now: float | None = None, home: Path | None = None) -> dict | None:
+    """One email read through the layouts in force for `home` (shipped ones when None). None when
+    it isn't a known courier's parcel mail. Never invents a code; a Z-BOX payment authentication
+    code is kept apart from the opening code."""
+    layouts = engine.load(home)[0]
+    try:
+        return engine.read(layouts, message, text, now=now)
+    except Exception:
+        log.debug("redde-push: reading a parcel mail failed", exc_info=True)
         return None
-    for name, pattern in COURIERS:
-        if pattern.search(sender) or pattern.search(subject):
-            return name
-    for name, pattern in COURIERS:
-        if pattern.search((text or "")[:3000]):
-            return name
+
+
+def detect_courier(message: dict, text: str, home: Path | None = None) -> str | None:
+    """The courier a mail comes from (or was forwarded from), by the descriptors' senders."""
+    layouts = engine.load(home)[0]
+    if not engine.is_candidate(layouts, message, text):
+        return None
+    msg, _ = engine.unwrap(message, engine.prepare(text))
+    address = engine.sender_address(msg)
+    for d in layouts.get("descriptors") or []:
+        if not d.get("disabled") and engine._sender_ok(address, (d.get("match") or {}).get("senders") or []):
+            return d["courier"]
     return None
 
 
-def _clean_code(value: str | None) -> str | None:
-    if not value:
-        return None
-    code = value.strip().strip("*_`.,;:")
-    # Must contain at least one digit and not be a plain year or generic word.
-    if not any(ch.isdigit() for ch in code) or len(code) < 4 or len(code) > 12:
-        return None
-    if re.fullmatch(r"20\d{2}", code):
-        return None
-    return code
+# ---- what the owner reads -----------------------------------------------------------------------
 
+_LANDMARKS = ("Tesco", "Auchan", "Aldi", "Lidl", "Spar", "Interspar", "Penny", "OBI", "IKEA", "Decathlon", "MOL",
+              "OMV", "Shell", "Rossmann", "DM", "XXXLutz", "Praktiker", "Fressnapf")
 
-def _extract_cod(text: str) -> str | None:
-    m = _COD.search(text) or _COD_REV.search(text)
-    if not m:
-        return None
-    amount = " ".join(m.group(1).split())
-    currency = m.group(2)
-    currency = "Ft" if currency.lower() == "ft" else currency.upper()
-    return f"{amount} {currency}"
-
-
-def _extract_coords(text: str) -> tuple[float, float] | None:
-    for pattern in _COORDS:
-        m = pattern.search(text or "")
-        if m:
-            try:
-                lat, lon = float(m.group(1)), float(m.group(2))
-            except ValueError:
-                continue
-            if -90 <= lat <= 90 and -180 <= lon <= 180:
-                return lat, lon
-    return None
-
-
-def _parse_deadline(text: str, ref_ts: float) -> tuple[str | None, float | None, str | None]:
-    """Parses a pickup deadline near a deadline keyword: (iso, timestamp, short label)."""
-    ref = datetime.fromtimestamp(ref_ts)
-    for cue in _DEADLINE_CUE.finditer(text or ""):
-        window = (text or "")[cue.start(): cue.end() + 100]
-        dt = None
-        m = _DATE_YMD.search(window)
-        if m:
-            try:
-                y, mo, dy = int(m.group(1)), int(m.group(2)), int(m.group(3))
-                hr = int(m.group(4)) if m.group(4) else 23
-                mn = int(m.group(5)) if m.group(5) else 59
-                dt = datetime(y, mo, dy, hr, mn)
-            except ValueError:
-                dt = None
-        if dt is None:
-            m = _DATE_MONTH.search(window)
-            if m:
-                if m.group(2):
-                    y = int(m.group(1)) if m.group(1) else ref.year
-                    mo = _MONTHS.get(places.fold(m.group(2)))
-                    dy = int(m.group(3))
-                    hr = int(m.group(4)) if m.group(4) else 23
-                    mn = int(m.group(5)) if m.group(5) else 59
-                else:
-                    dy = int(m.group(6))
-                    mo = _MONTHS.get(places.fold(m.group(7)))
-                    y = int(m.group(8)) if m.group(8) else ref.year
-                    hr = int(m.group(9)) if m.group(9) else 23
-                    mn = int(m.group(10)) if m.group(10) else 59
-                if mo:
-                    try:
-                        dt = datetime(y, mo, dy, hr, mn)
-                        if dt.date() < date(ref.year, ref.month, ref.day) and not (m.group(1) or m.group(8)):
-                            # Year wrap (e.g. Dec -> Jan)
-                            if ref.month == 12 and mo == 1:
-                                dt = dt.replace(year=ref.year + 1)
-                    except ValueError:
-                        dt = None
-        if dt is None:
-            m = _DATE_MD.search(window)
-            if m:
-                try:
-                    mo, dy = int(m.group(1)), int(m.group(2))
-                    hr = int(m.group(3)) if m.group(3) else 23
-                    mn = int(m.group(4)) if m.group(4) else 59
-                    if 1 <= mo <= 12 and 1 <= dy <= 31:
-                        y = ref.year + 1 if ref.month == 12 and mo == 1 else ref.year
-                        dt = datetime(y, mo, dy, hr, mn)
-                except ValueError:
-                    dt = None
-        if dt is not None:
-            label = dt.strftime("%b %d") + (f" {dt.strftime('%H:%M')}" if (dt.hour, dt.minute) != (23, 59) else "")
-            return dt.isoformat(timespec="minutes"), dt.timestamp(), label
-    return None, None, None
-
-
-def _extract_locker(text: str, subject: str) -> str | None:
-    for source in (text, subject):
-        m = _LOCKER_LABEL.search(source or "")
-        if m:
-            found = " ".join(m.group(1).split()).strip(" .,-–")
-            if found:
-                return found[:90]
-    for source in (subject, text):
-        m = _LOCKER_INLINE.search(source or "")
-        if m:
-            found = " ".join(m.group(1).split()).strip(" .,-–")
-            if found:
-                return found[:90]
-    return None
-
-
-def _extract_address(text: str) -> str | None:
-    m = _ADDRESS_LABEL.search(text or "")
-    if m:
-        found = " ".join(m.group(1).split()).strip(" .,;")
-        if found:
-            return found[:120]
-    m = _HU_ADDRESS.search(text or "")
-    if m:
-        return " ".join(m.group(1).split()).strip(" .,;")[:120]
-    return None
-
-
-def _extract_sender(message: dict, text: str, courier: str) -> str | None:
-    # Look for explicit shop/sender label in body (avoiding forwarded person headers).
-    for m in _SENDER_LABEL.finditer(text or ""):
-        cand = " ".join(m.group(1).split()).strip(" .,-–\"'")
-        if not cand or "@" in cand:
-            continue
-        low = places.fold(cand)
-        if any(w in low for w in ("foxpost", "gls", "packeta", "dpd", "mpl", "magyar posta", "kriszti")):
-            continue
-        return cand[:60]
-    if courier == "AlzaBox":
-        return "Alza"
-    # Check subject for shop name like "Muziker"
-    subj = _FWD_PREFIX.sub("", str(message.get("subject") or "")).strip()
-    m = re.search(r"\b(?:from|felad[óo]:?)\s+([A-ZÁÉÍÓÖŐÚÜŰ][\wáéíóöőúüű.&'-]{2,30})", subj, re.I)
-    if m:
-        return m.group(1).strip()
-    return None
-
-
-def parse(message: dict, text: str, now: float | None = None) -> dict | None:
-    """Parses one email into a structured parcel event, or None if not a courier parcel mail.
-    Never invents an opening code; keeps Z-BOX auth_code separate from opening code."""
-    now = time.time() if now is None else now
-    courier = detect_courier(message, text)
-    if not courier:
-        return None
-    subject = str(message.get("subject") or "")
-    body = str(text or "")
-    full = f"{subject}\n{body}"
-    when = float(message.get("date") or now)
-
-    auth_match = _AUTH_CODE.search(full)
-    auth_code = _clean_code(auth_match.group(1)) if auth_match else None
-    open_code = None
-    for m in _OPEN_CODE.finditer(full):
-        cand = _clean_code(m.group(1))
-        if cand and cand != auth_code:
-            open_code = cand
-            break
-    # Note: if the email explicitly labels a code as BOTH opening code and nothing else, open_code wins;
-    # auth_code is NEVER copied into open_code.
-
-    cod = _extract_cod(full)
-    tracking_m = _TRACKING.search(full)
-    tracking = tracking_m.group(1).strip() if tracking_m else None
-    locker = _extract_locker(body, subject)
-    address = _extract_address(body)
-    coords = _extract_coords(body)
-    deadline_iso, deadline_ts, deadline_label = _parse_deadline(full, when)
-    sender = _extract_sender(message, body, courier)
-    is_zbox = bool(re.search(r"\bz-?box\b", full, re.I))
-
-    # Classify status
-    if _COLLECTED.search(full) and not _NOT_COLLECTED.search(full) and not open_code and not auth_code:
-        status = "collected"
-    elif open_code or (auth_code and (is_zbox or courier in ("FOXPOST", "Packeta"))):
-        status = "ready"
-    elif _WAITING.search(full) or _READY.search(full):
-        # No opening code found -> track as waiting, NEVER create a reminder with a blank code.
-        status = "waiting"
-    else:
-        return None
-
-    return {
-        "courier": courier,
-        "zbox": is_zbox,
-        "status": status,
-        "sender": sender,
-        "locker": locker,
-        "address": address,
-        "lat": coords[0] if coords else None,
-        "lon": coords[1] if coords else None,
-        "code": open_code,
-        "auth_code": auth_code,
-        "cod": cod,
-        "deadline": deadline_iso,
-        "deadline_ts": deadline_ts,
-        "deadline_label": deadline_label,
-        "tracking": tracking,
-        "mail_id": str(message.get("id") or ""),
-        "subject": _FWD_PREFIX.sub("", subject).strip()[:120],
-        "date": when,
-    }
-
-
-# ---- place consolidation & list sync ------------------------------------------------------------
 
 def _place_name(parsed: dict) -> str:
     """Clean human-readable place name for the locker / retail park."""
     locker = str(parsed.get("locker") or "").strip()
     address = str(parsed.get("address") or "").strip()
     if address:
-        # If the locker name mentions a landmark (e.g. Tesco) not in the address, prefix it.
-        landmark = re.search(r"\b(Tesco|Auchan|Aldi|Lidl|Spar|Interspar|Penny|OBI|IKEA|Decathlon|MOL|OMV|Shell|Rossmann|DM)\b",
-                             locker, re.I)
-        if landmark and landmark.group(1).lower() not in address.lower():
-            return f"{landmark.group(1)}, {address}"[:80]
+        for landmark in _LANDMARKS:
+            if re.search(rf"\b{re.escape(landmark)}\b", locker, re.I) and not re.search(rf"\b{re.escape(landmark)}\b", address, re.I):
+                return f"{landmark}, {address}"[:80]
         return address[:80]
     return locker[:80]
 
+
+def _who(parcel: dict) -> str:
+    item = str(parcel.get("item") or "")
+    if item:
+        return item if len(item) <= 40 else item[:39].rstrip(" ,") + "…"
+    return str(parcel.get("sender") or "")
+
+
+def _cod_words(parcel: dict) -> str:
+    if parcel.get("cod"):
+        return f"COD {parcel['cod']}" + (" (paid)" if parcel.get("cod_paid") else "")
+    if parcel.get("cod_paid"):
+        return "paid"
+    return "nothing to pay"
+
+
+def _display(parcel: dict) -> str:
+    return str(parcel.get("display") or parcel.get("courier") or "Parcel")
+
+
+def _fit(parts: list[str], limit: int, shorten: tuple[int, ...] = ()) -> str:
+    """Parts joined with " · " within `limit`, shortening the parts named in `shorten` first."""
+    parts = [p or "" for p in parts]      # keep positions: `shorten` names them
+    for i in shorten:
+        line = " · ".join(p for p in parts if p)
+        if len(line) <= limit:
+            break
+        if i >= len(parts) or not parts[i]:
+            continue
+        over = len(line) - limit
+        keep = max(12, len(parts[i]) - over - 1)
+        if keep < len(parts[i]):
+            parts[i] = parts[i][:keep].rstrip(" ,") + "…"
+    return " · ".join(p for p in parts if p)[:limit]
+
+
+def selftest(home: Path | None = None) -> dict:
+    """Every test mail (shipped and the home's own) read through the layouts in force."""
+    return engine.selftest(home)
+
+
+def _texts(parcel: dict) -> dict:
+    """The list item, and the arrival card's title and line, for one parcel: courier, item or
+    sender, locker, code, cash on delivery, deadline. No internal ids."""
+    display, who = _display(parcel), _who(parcel)
+    locker = str(parcel.get("locker") or "")
+    by = f"by {parcel['deadline_label']}" if parcel.get("deadline_label") else ""
+    head = f"{display} ({who})" if who and who.lower() not in display.lower() else display
+    if parcel.get("status") == "ready_unpaid" or (not parcel.get("code") and parcel.get("auth_code")):
+        cod = parcel.get("cod") or "the amount due"
+        pay = f"pay {cod} first; the opening code follows in a second mail"
+        auth = f"auth code {parcel['auth_code']} for the payment (not the opening code)" if parcel.get("auth_code") else ""
+        item = " · ".join(p for p in (head, locker, pay, auth, by) if p)
+        if len(item) > 200:
+            auth = auth.replace(" (not the opening code)", "")
+            item = _fit([head, locker, pay, auth, by], 200, shorten=(0, 1))
+        title = f"Pay {cod} first · {display}"
+        why = _fit(["The opening code follows in a second mail", by, auth.replace(" (not the opening code)", ""), who],
+                   120, shorten=(3, 2))
+    else:
+        code = f"code {parcel.get('code_display') or parcel.get('code')}"
+        item = _fit([head, locker, code, _cod_words(parcel), by], 200, shorten=(0, 1))
+        note = str(parcel.get("note") or "")
+        if note and len(item) + len(note) + 3 <= 200:
+            item += f" · {note}"
+        title = f"{display} · {code}"
+        why = _fit([who, locker, _cod_words(parcel), by], 120, shorten=(0, 1))
+    return {"item": item, "title": title[:60], "why": why}
+
+
+# ---- place consolidation & list sync ------------------------------------------------------------
 
 def _address_tokens(text: str) -> set[str]:
     """Significant words of a street address / place for matching nearby lockers."""
     stop = {"ut", "utca", "ter", "korut", "setany", "hu", "hungary", "magyarorszag", "box", "abox",
             "zbox", "automata", "csomagautomata", "csomagpont", "alzabox", "foxpost", "gls",
-            "packeta", "dpd", "mpl", "pickup", "locker"}
-    return {w for w in places.fold(text).split() if len(w) >= 2 and w not in stop}
+            "packeta", "dpd", "mpl", "pickup", "locker", "a-box", "z-box"}
+    return {w for w in places.fold(text).replace("–", "-").split() if len(w) >= 2 and w not in stop}
 
 
 def _consolidate_place(home: Path, parsed: dict, existing_parcels: dict, get=None) -> dict:
@@ -483,10 +251,9 @@ def _consolidate_place(home: Path, parsed: dict, existing_parcels: dict, get=Non
     if pinned.get("a") is None and parsed.get("address"):
         pinned["a"] = parsed["address"]
 
-    # Candidate existing places from open errands and active parcels.
     candidates: list[dict] = [e["place"] for e in places.errands(home) if isinstance(e.get("place"), dict)]
     for p in existing_parcels.values():
-        if p.get("status") == "ready" and isinstance(p.get("place"), dict) and p["place"].get("n"):
+        if p.get("status") in OPEN and isinstance(p.get("place"), dict) and p["place"].get("n"):
             candidates.append(p["place"])
 
     my_tokens = _address_tokens(f"{pinned.get('n', '')} {pinned.get('a', '')} {parsed.get('locker', '')} {parsed.get('address', '')}")
@@ -494,60 +261,42 @@ def _consolidate_place(home: Path, parsed: dict, existing_parcels: dict, get=Non
         if pinned.get("lat") is not None and cand.get("lat") is not None:
             if places.distance_m(float(pinned["lat"]), float(pinned["lon"]), float(cand["lat"]), float(cand["lon"])) <= places.RADIUS_M:
                 return dict(cand)
-        cand_tokens = _address_tokens(f"{cand.get('n', '')} {cand.get('a', '')}")
-        # Same street + town (at least 3 shared meaningful tokens, or same postal code + street word)
-        shared = my_tokens & cand_tokens
-        if len(shared) >= 3:
+        if len(my_tokens & _address_tokens(f"{cand.get('n', '')} {cand.get('a', '')}")) >= 3:
             return dict(cand)
     return pinned
 
 
 def _format_item(parcel: dict) -> str:
-    """Self-contained, human-readable item text without internal IDs."""
-    courier = parcel.get("courier") or "Parcel"
-    if parcel.get("zbox") and "z-box" not in courier.lower():
-        courier = f"{courier} Z-BOX"
-    parts = [courier]
-    if parcel.get("sender") and parcel["sender"].lower() not in courier.lower():
-        parts[0] = f"{courier} ({parcel['sender']})"
-    if parcel.get("code"):
-        code_part = f"code {parcel['code']}"
-        if parcel.get("auth_code"):
-            code_part += f" (auth {parcel['auth_code']})"
-        parts.append(code_part)
-    elif parcel.get("auth_code"):
-        parts.append(f"auth code {parcel['auth_code']} (pay first, opening code follows)")
-    if parcel.get("cod"):
-        parts.append(f"COD {parcel['cod']}")
-    if parcel.get("deadline_label"):
-        parts.append(f"by {parcel['deadline_label']}")
-    return " · ".join(parts)[:200]
+    return _texts(parcel)["item"]
 
 
 def _parcel_key(parsed: dict) -> str:
-    if parsed.get("tracking"):
-        return f"{parsed['courier'].lower()}:{places.fold(parsed['tracking'])}"
+    courier = parsed["courier"].lower()
+    if parsed.get("parcel_id"):
+        return f"{courier}:{places.fold(parsed['parcel_id'])}"
     if parsed.get("code"):
-        return f"{parsed['courier'].lower()}:code:{parsed['code']}"
+        return f"{courier}:code:{parsed['code']}"
     if parsed.get("auth_code"):
-        return f"{parsed['courier'].lower()}:auth:{parsed['auth_code']}"
+        return f"{courier}:auth:{parsed['auth_code']}"
     basis = f"{parsed['courier']}|{parsed.get('sender') or ''}|{parsed.get('locker') or ''}|{parsed.get('address') or ''}"
-    return f"{parsed['courier'].lower()}:{hashlib.sha1(places.fold(basis).encode()).hexdigest()[:10]}"
+    return f"{courier}:{hashlib.sha1(places.fold(basis).encode()).hexdigest()[:10]}"
 
 
 def _find_match(parcels_map: dict, parsed: dict) -> tuple[str | None, dict | None]:
-    """Finds an existing parcel record for updates (waiting -> ready, Z-BOX auth -> opening code, or collected)."""
+    """The parcel a mail is about: by the courier's parcel id first (Z-BOX follow-up, waiting ->
+    ready, collected), then by code, then the only open parcel of that courier for a collected mail
+    or an opening code that follows a pay-first mail."""
     direct = _parcel_key(parsed)
     if direct in parcels_map:
         return direct, parcels_map[direct]
     courier = parsed["courier"]
-    tracking = places.fold(parsed.get("tracking") or "")
+    ids = {places.fold(i) for i in [parsed.get("parcel_id"), *(parsed.get("ids") or [])] if i}
     for key, rec in parcels_map.items():
         if rec.get("courier") != courier:
             continue
-        if tracking and places.fold(rec.get("tracking") or "") == tracking:
+        theirs = {places.fold(i) for i in [rec.get("parcel_id") or rec.get("tracking"), *(rec.get("ids") or [])] if i}
+        if ids and ids & theirs:
             return key, rec
-    # Match by same opening code or auth code for the same courier
     for key, rec in parcels_map.items():
         if rec.get("courier") != courier:
             continue
@@ -555,16 +304,17 @@ def _find_match(parcels_map: dict, parsed: dict) -> tuple[str | None, dict | Non
             return key, rec
         if parsed.get("auth_code") and rec.get("auth_code") == parsed["auth_code"]:
             return key, rec
-    # For collected mail or Z-BOX opening-code follow-up without tracking: match the only open parcel for that courier (+ sender/locker)
+    if parsed.get("parcel_id"):
+        return None, None
     open_same = [(k, r) for k, r in parcels_map.items()
-                 if r.get("courier") == courier and r.get("status") in ("ready", "waiting")]
+                 if r.get("courier") == courier and r.get("status") in ("ready", "ready_unpaid", "waiting")]
     if len(open_same) == 1:
         only_k, only_r = open_same[0]
         if parsed["status"] == "collected":
             return only_k, only_r
-        if parsed["status"] == "ready" and only_r.get("status") == "waiting":
+        if parsed.get("kind") == "ready" and only_r.get("status") == "waiting":
             return only_k, only_r
-        if parsed["status"] == "ready" and only_r.get("auth_code") and not only_r.get("code") and parsed.get("code"):
+        if parsed.get("kind") == "ready" and only_r.get("auth_code") and not only_r.get("code") and parsed.get("code"):
             return only_k, only_r
     return None, None
 
@@ -572,10 +322,15 @@ def _find_match(parcels_map: dict, parsed: dict) -> tuple[str | None, dict | Non
 def _upsert_list_item(home: Path, parcel: dict, now: float) -> tuple[str, str]:
     """Creates or updates the parcel's errand item on Redde's Parcel pickups list. Returns (list_id, item_id)."""
     from . import lists
-    text = _format_item(parcel)
+    texts = _texts(parcel)
+    text = texts["item"]
     place = parcel["place"]
-    meta = {k: parcel.get(k) for k in ("courier", "sender", "locker", "code", "auth_code", "cod", "deadline_label", "deadline_ts")
-            if parcel.get(k) is not None}
+    meta = {k: parcel.get(k) for k in ("courier", "display", "sender", "item", "locker", "code", "code_display", "cod",
+                                       "cod_paid", "deadline_label", "deadline_ts", "status")
+            if parcel.get(k) not in (None, "", False)}
+    if parcel.get("auth_code") and not parcel.get("code"):
+        meta["auth_code"] = parcel["auth_code"]
+    meta["title"], meta["why"] = texts["title"], texts["why"]
     with lists._locked(home):
         all_lists = lists.load(home)
         kept = next((k for k in all_lists if str(k.get("title") or "").casefold() == LIST_TITLE.casefold()), None)
@@ -622,79 +377,153 @@ def _check_off_item(home: Path, list_id: str | None, item_id: str | None, now: f
     return False
 
 
+# ---- drift: a known courier's parcel mail that can't be read -----------------------------------
+
+def _when_words(ts: float) -> str:
+    return engine.local_dt(ts).strftime("%a %b %d %H:%M").replace(" 0", " ")
+
+
+def drift_alert(courier: str, subject: str, received: float) -> tuple[str, str]:
+    """The owner's alert, in plain words, model-independent."""
+    subject = " ".join(str(subject or "(no subject)").split())[:100]
+    return (f"{courier} mail I couldn't read"[:60],
+            f"A {courier} mail arrived that I couldn't read: {subject}, received {_when_words(received)}. Open it in Mail.")
+
+
+def _note_drift(state: dict, parsed: dict, message: dict, text: str, now: float) -> None:
+    drifts = state.setdefault("drift", {})
+    fp = parsed["fingerprint"]
+    entry = drifts.get(fp)
+    if entry is None:
+        entry = drifts[fp] = {"courier": parsed["courier"], "descriptor": parsed.get("descriptor"),
+                              "kind": parsed.get("kind"), "missing": parsed.get("missing") or [],
+                              "subject": parsed.get("subject") or "", "received": parsed.get("date") or now,
+                              "first_seen": now, "mails": 0, "status": "open"}
+        msg = {k: message.get(k) for k in ("id", "from", "address", "subject", "date") if message.get(k) is not None}
+        entry["mail"] = {"message": msg, "text": engine.prepare(text)[:KEEP_TEXT]}
+        title, body = drift_alert(parsed["courier"], parsed.get("subject") or "", parsed.get("date") or now)
+        state.setdefault("outbox", []).append({"kind": "drift", "fp": fp, "courier": parsed["courier"],
+                                               "title": title, "body": body, "at": now})
+    entry["mails"] = int(entry.get("mails") or 0) + 1
+    entry["last_seen"] = now
+
+
 # ---- public API ---------------------------------------------------------------------------------
 
-def ingest(home: Path, message: dict, text: str, now: float | None = None, get=None) -> dict | None:
+def ingest(home: Path, message: dict, text: str, now: float | None = None, get=None, layouts: dict | None = None) -> dict | None:
     """Processes one email. Idempotent on replay: never duplicates items, never invents codes.
     Returns the updated parcel record, or None if the email isn't a courier parcel mail."""
     now = time.time() if now is None else now
-    parsed = parse(message, text, now=now)
+    if layouts is None:
+        layouts = engine.load(home)[0]
+    try:
+        parsed = engine.read(layouts, message, text, now=now)
+    except Exception:
+        log.debug("redde-push: reading a parcel mail failed", exc_info=True)
+        return None
     if parsed is None:
         return None
     mail_id = parsed.get("mail_id") or ""
     with _locked(home):
         state = load(home)
         parcels_map = state["parcels"]
-        key, existing = _find_match(parcels_map, parsed)
-        if key is None:
-            key = _parcel_key(parsed)
-        if parsed["status"] == "collected":
+        key, existing = _find_match(parcels_map, parsed) if parsed.get("courier") else (None, None)
+        status = parsed["status"]
+        if status == "unreadable" and existing is not None and parsed.get("kind") in REMINDED:
+            # A follow-up that lacks what its parcel already has (a Z-BOX opening code mail without the deadline).
+            merged = {**existing, **{k: v for k, v in parsed.items() if v not in (None, "", [], False)}}
+            if all(engine._has(merged, f) for f in parsed.get("missing") or []):
+                parsed = {**parsed, "status": parsed["kind"]}
+                status = parsed["status"]
+        if mail_id and mail_id not in state["seen_mails"]:
+            state["seen_mails"].append(mail_id)
+
+        if status == "unreadable":
+            _note_drift(state, parsed, message, text, now)
+            ukey = "unreadable:" + hashlib.sha1(f"{mail_id}|{parsed['fingerprint']}|{parsed.get('subject')}".encode()).hexdigest()[:12]
+            record = dict(parcels_map.get(ukey) or {})
+            record.update({"key": ukey, "courier": parsed["courier"], "status": "unreadable", "subject": parsed.get("subject"),
+                           "received": parsed.get("date"), "fingerprint": parsed["fingerprint"], "mail_id": mail_id,
+                           "missing": parsed.get("missing") or [], "updated_at": now})
+            parcels_map[ukey] = record
+            _save(home, state)
+            return dict(record)
+
+        if status == "collected":
             if existing is not None:
                 existing["status"] = "collected"
                 existing["collected_at"] = now
                 existing["updated_at"] = now
                 _check_off_item(home, existing.get("list_id"), existing.get("item_id"), now)
-                if mail_id and mail_id not in state["seen_mails"]:
-                    state["seen_mails"].append(mail_id)
                 _save(home, state)
                 return dict(existing)
+            _save(home, state)
             return None
+
+        if key is None:
+            key = _parcel_key(parsed)
         record = dict(existing or {})
+        was = record.get("status")
         record["key"] = key
         record["courier"] = parsed["courier"]
-        if parsed.get("zbox"):
-            record["zbox"] = True
-        for field in ("sender", "locker", "address", "cod", "deadline", "deadline_ts", "deadline_label", "tracking"):
+        for field in ("display", "sender", "item", "locker", "address", "note", "deadline", "deadline_ts", "deadline_label",
+                      "planned", "parcel_id", "tracking", "descriptor"):
             if parsed.get(field):
                 record[field] = parsed[field]
-        # Keep auth_code and opening code strictly separate; never overwrite opening code with auth_code.
+        if parsed.get("zbox"):
+            record["zbox"] = True
+        record["ids"] = sorted(set(record.get("ids") or []) | set(parsed.get("ids") or []))
+        if parsed.get("cod"):
+            record["cod"] = parsed["cod"]
+        if parsed.get("cod_paid"):
+            record["cod_paid"] = True
+        if parsed.get("cod_zero") and not record.get("cod"):
+            record["cod_zero"] = True
+        if parsed.get("lat") is not None:
+            record["lat"], record["lon"] = parsed["lat"], parsed["lon"]
+        # The payment authentication code and the opening code are never mixed up.
         if parsed.get("auth_code"):
             record["auth_code"] = parsed["auth_code"]
         if parsed.get("code"):
             record["code"] = parsed["code"]
+            record["code_display"] = parsed.get("code_display") or parsed["code"]
+            if was == "ready_unpaid" and record.get("cod"):
+                record["cod_paid"] = True      # the opening code comes only after payment
         record["updated_at"] = now
-        if parsed["status"] == "ready":
-            # Skip already-expired parcels from old mail replays
-            if record.get("deadline_ts") and float(record["deadline_ts"]) < now:
+
+        if status in REMINDED:
+            if was in ("collected", "expired"):
+                pass
+            elif record.get("deadline_ts") and float(record["deadline_ts"]) < now:
                 record["status"] = "expired"
-                if existing and existing.get("item_id"):
-                    _check_off_item(home, existing.get("list_id"), existing.get("item_id"), now)
+                if record.get("item_id"):
+                    _check_off_item(home, record.get("list_id"), record.get("item_id"), now)
             else:
-                record["status"] = "ready"
+                record["status"] = "ready" if record.get("code") else "ready_unpaid"
                 if not record.get("place") or (parsed.get("lat") is not None and record["place"].get("lat") is None):
-                    record["place"] = _consolidate_place(home, parsed, parcels_map, get=get)
+                    record["place"] = _consolidate_place(home, {**parsed, **record}, parcels_map, get=get)
                 list_id, item_id = _upsert_list_item(home, record, now)
                 record["list_id"], record["item_id"] = list_id, item_id
-        else:
-            # Waiting: only set waiting if not already ready/collected
-            if record.get("status") not in ("ready", "collected"):
+        elif status == "home_delivery":
+            if was not in ("collected",):
+                record["status"] = "home_delivery"
+        else:   # waiting
+            if was not in ("ready", "ready_unpaid", "collected", "expired"):
                 record["status"] = "waiting"
         parcels_map[key] = record
-        if mail_id and mail_id not in state["seen_mails"]:
-            state["seen_mails"].append(mail_id)
         _save(home, state)
         return dict(record)
 
 
 def sweep(home: Path, now: float | None = None) -> int:
-    """Checks off any ready parcel whose pickup deadline has passed so expired ones never linger."""
+    """Checks off any open parcel whose pickup deadline has passed so expired ones never linger."""
     now = time.time() if now is None else now
     expired = 0
     with _locked(home):
         state = load(home)
         changed = False
         for rec in state["parcels"].values():
-            if rec.get("status") == "ready" and rec.get("deadline_ts") and float(rec["deadline_ts"]) < now:
+            if rec.get("status") in OPEN and rec.get("deadline_ts") and float(rec["deadline_ts"]) < now:
                 rec["status"] = "expired"
                 rec["updated_at"] = now
                 _check_off_item(home, rec.get("list_id"), rec.get("item_id"), now)
@@ -715,7 +544,7 @@ def mark_collected(home: Path, query: str, now: float | None = None) -> int:
     with _locked(home):
         state = load(home)
         for rec in state["parcels"].values():
-            if rec.get("status") not in ("ready", "waiting"):
+            if rec.get("status") not in ("ready", "ready_unpaid", "waiting"):
                 continue
             hay = set(places.fold(
                 f"{rec.get('courier', '')} {rec.get('sender', '')} {rec.get('locker', '')} "
@@ -732,48 +561,173 @@ def mark_collected(home: Path, query: str, now: float | None = None) -> int:
     return done
 
 
+def _whole_text(inbox, account, message: dict) -> str:
+    """The whole mail, read-only: the sync hands over only its first lines."""
+    from . import mail
+    mid = str(message.get("id") or "")
+    if account.via == "gmail_api":
+        import base64
+        import email
+        import email.policy
+        gid = mid.split(":", 2)[-1]
+        raw = inbox._gmail(account).fetch("GET", f"messages/{gid}?format=raw")
+        msg = email.message_from_bytes(base64.urlsafe_b64decode(raw.get("raw", "") + "=="), policy=email.policy.default)
+    else:
+        _account_id, folder, ref = inbox.split(mid)
+        with inbox._imap(account) as box:
+            box.select(folder, readonly=True)
+            msg = box.message(int(ref))
+    return mail.plain(mail.body_of(msg)[0])
+
+
 def after_sync(inbox, account, new: list[dict], texts: dict, now: float | None = None) -> int:
     """Hook called from `mail.Inbox.sync` for every newly synced message."""
     now = time.time() if now is None else now
     home = inbox.root
+    layouts = engine.load(home)[0]
     handled = 0
     for message in new:
         mid = str(message.get("id") or "")
-        text = texts.get(mid) or message.get("_text") or message.get("snippet") or ""
-        if detect_courier(message, text) is None:
-            continue
-        # For Gmail API messages where only snippet was fetched, fetch raw text read-only.
-        if not texts.get(mid) and account.via == "gmail_api":
-            try:
-                from . import followthrough
-                full = followthrough._gmail_text(inbox, account, message)
-                if full:
-                    text = full
-            except Exception:
-                pass
+        preview = texts.get(mid) or message.get("_text") or message.get("snippet") or ""
         try:
-            if ingest(home, message, text, now=now) is not None:
+            if not engine.is_candidate(layouts, message, preview):
+                continue
+        except Exception:
+            continue
+        text = preview
+        try:
+            whole = _whole_text(inbox, account, message)
+            if whole.strip():
+                text = whole
+        except Exception:
+            log.debug("redde-push: reading a courier mail whole failed for %s", mid, exc_info=True)
+        try:
+            if ingest(home, message, text, now=now, layouts=layouts) is not None:
                 handled += 1
         except Exception:
             log.debug("redde-push: parcel ingest failed for %s", mid, exc_info=True)
     return handled
 
 
+def tend(home: Path, send, call=None, now: float | None = None, repair: bool | None = None) -> dict:
+    """From the routines loop: sends queued alerts (`send(title, body) -> bool`), one per new
+    layout, at most one per courier per `ALERT_COOLDOWN_S`; then, for drifts already alerted and
+    self-repair on, one repair attempt each within the day's caps (`parcelrepair.py`)."""
+    now = time.time() if now is None else now
+    out = {"alerts": 0, "repairs": []}
+    with _locked(home):
+        state = load(home)
+        pending = list(state.get("outbox") or [])
+    sent_keys = []
+    for alert in pending:
+        drift = (state.get("drift") or {}).get(alert.get("fp") or "") or {}
+        if alert.get("kind") == "drift":
+            recent = [d for d in (state.get("drift") or {}).values()
+                      if d.get("courier") == alert.get("courier") and d.get("alerted_at")
+                      and now - float(d["alerted_at"]) < ALERT_COOLDOWN_S]
+            if recent:
+                sent_keys.append((alert, "covered"))
+                continue
+        ok = False
+        try:
+            ok = bool(send(alert["title"], alert["body"]))
+        except Exception:
+            log.debug("redde-push: a parcel alert didn't go", exc_info=True)
+        if ok:
+            out["alerts"] += 1
+            sent_keys.append((alert, "sent"))
+            if drift:
+                drift["alerted_at"] = now
+    if sent_keys:
+        with _locked(home):
+            state2 = load(home)
+            gone = {(a.get("kind"), a.get("fp"), a.get("at"), a.get("body")) for a, _ in sent_keys}
+            state2["outbox"] = [a for a in state2.get("outbox") or []
+                                if (a.get("kind"), a.get("fp"), a.get("at"), a.get("body")) not in gone]
+            for alert, how in sent_keys:
+                entry = (state2.get("drift") or {}).get(alert.get("fp") or "")
+                if entry is not None:
+                    if how == "sent":
+                        entry["alerted_at"] = now
+                    entry["alert"] = how
+            _save(home, state2)
+    if repair is None:
+        repair = self_repair_on(load(home))
+    if repair:
+        from . import parcelrepair
+        out["repairs"] = parcelrepair.run(home, send, call=call, now=now)
+    return out
+
+
+# ---- status & commands --------------------------------------------------------------------------
+
 def status(home: Path, now: float | None = None) -> dict:
     now = time.time() if now is None else now
-    parcels_list = list(load(home).get("parcels", {}).values())
-    ready = [p for p in parcels_list if p.get("status") == "ready"]
+    state = load(home)
+    parcels_list = list(state.get("parcels", {}).values())
+    ready = [p for p in parcels_list if p.get("status") in OPEN]
     waiting = [p for p in parcels_list if p.get("status") == "waiting"]
+    unreadable = [p for p in parcels_list if p.get("status") == "unreadable"]
     return {
-        "ready": [{"courier": p.get("courier"), "sender": p.get("sender"),
+        "ready": [{"courier": p.get("courier"), "sender": p.get("sender"), "status": p.get("status"),
                    "place": (p.get("place") or {}).get("n"), "has_code": bool(p.get("code")),
                    "has_auth_code": bool(p.get("auth_code")), "cod": p.get("cod"),
                    "deadline": p.get("deadline_label")} for p in ready],
-        "waiting": [{"courier": p.get("courier"), "sender": p.get("sender"),
-                     "locker": p.get("locker")} for p in waiting],
+        "waiting": [{"courier": p.get("courier"), "sender": p.get("sender"), "locker": p.get("locker")} for p in waiting],
+        "unreadable": [{"courier": p.get("courier"), "subject": p.get("subject"),
+                        "received": _when_words(float(p.get("received") or now))} for p in unreadable],
         "total_tracked": len(parcels_list),
+        "self_repair": self_repair_on(state),
     }
 
 
+def _status_text(home: Path, now: float) -> str:
+    from . import parcelrepair
+    state = load(home)
+    said = status(home, now)
+    lines = [f"Parcel pickups: {len(said['ready'])} to pick up, {len(said['waiting'])} on the way, "
+             f"{len(said['unreadable'])} unreadable."]
+    for p in [p for p in state["parcels"].values() if p.get("status") in OPEN]:
+        lines.append(f"- {_texts(p)['item']}")
+    for p in [p for p in state["parcels"].values() if p.get("status") == "waiting"]:
+        lines.append(f"- on the way: {_display(p)}" + (f" ({p['sender']})" if p.get("sender") else "")
+                     + (f" to {p['locker']}" if p.get("locker") else ""))
+    for u in said["unreadable"]:
+        lines.append(f"- unreadable: a {u['courier']} mail, {u['subject']}, received {u['received']}")
+    layouts, problems = engine.load(home)
+    override = engine.override_path(home)
+    lines.append(f"Mail layouts: {len(layouts['descriptors'])} in use; your override: "
+                 + ("none" if not override.exists() else ("in use" if not problems else "partly ignored")) + ".")
+    for p in problems:
+        lines.append(f"- {p}")
+    for entry in (state.get("layout_log") or [])[-5:]:
+        lines.append(f"- {_when_words(float(entry.get('at') or now))}: {entry.get('words')}")
+    budget = state.get("repair_budget") or {}
+    calls = budget.get("calls", 0) if budget.get("day") == parcelrepair.day_of(now) else 0
+    lines.append(f"Self-repair: {'on' if self_repair_on(state) else 'off'} "
+                 f"(model calls today {calls}/{parcelrepair.DAILY_CALLS}).")
+    proposals = parcelrepair.proposals(home)
+    if proposals:
+        last = proposals[-1]
+        lines.append(f"Drafts kept for review (not in use): {len(proposals)}; the last, for {last.get('courier')} mail, "
+                     f"failed because {last.get('reason')}. They are in redde-push/parcel_layouts.proposals.json.")
+    return "\n".join(lines)
+
+
 def slash(home: Path, words: list[str]) -> str:
-    return "redde-push parcels " + json.dumps(status(home), ensure_ascii=False)
+    """`/redde-push parcels [status]`, `parcels test`, `parcels repair on|off`."""
+    now = time.time()
+    verb = (words[:1] or ["status"])[0].lower()
+    if verb == "test":
+        result = engine.selftest(home)
+        return "\n".join(result["lines"])
+    if verb == "repair" and words[1:2] and words[1].lower() in ("on", "off"):
+        on = words[1].lower() == "on"
+        with _locked(home):
+            state = load(home)
+            state.setdefault("settings", {})["self_repair"] = on
+            _save(home, state)
+        return f"Self-repair of mail layouts is {'on' if on else 'off'}."
+    if verb == "json":
+        return "redde-push parcels " + json.dumps(status(home, now), ensure_ascii=False)
+    return _status_text(home, now)

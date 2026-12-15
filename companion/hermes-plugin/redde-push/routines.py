@@ -622,6 +622,7 @@ class Routines:
                         from . import parcels, places, rules
                         rules.look(self.stores.root, self.store)   # (senses the home, HA read shared with places)
                         parcels.sweep(self.stores.root)             # fork: tick off expired parcels before arrival checks
+                        parcels.tend(self.stores.root, self._parcel_alert)   # fork: unreadable courier mail alerts, self-repair
                         places.look(self.stores.root, self.store)
                         from . import household   # fork: home routines offered when due (household.py)
                         household.look(self.stores.root, self.store)
@@ -635,6 +636,11 @@ class Routines:
             except Exception:
                 log.debug("redde-push: sending the traffic re-checks failed", exc_info=True)
             time.sleep(self.every)
+
+    def _parcel_alert(self, title: str, body: str) -> bool:
+        """fork: a plain, model-independent alert about parcel mail (parcels.py), like watchhealth's."""
+        made = core.marked(core.routine_note("default", "Redde", title, body), "now")
+        return self.send(self.store.devices, made) > 0
 
     def _mail_idea(self, title: str, why: str, request: str) -> bool:
         """Suggested email rules as one Morning Ideas card (at most weekly; mail.py says when), only
