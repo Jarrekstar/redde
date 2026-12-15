@@ -29,6 +29,8 @@ WAIT_S = 30.0
 #: Who is judged: an agent's ideas and an idea job's written-out ones.
 SOURCES = ("agent", "job")
 RECENT_DAYS = 3
+#: Reasoning helpers count hidden reasoning against max_tokens before emitting JSON.
+REASONING_TOKEN_ALLOWANCE = 1500
 
 RUBRIC = (
     "You are the last check before an unasked suggestion rings a person's phone. Each card is something their "
@@ -112,7 +114,8 @@ def ask(home: Path, made: dict, budget: int, now: float | None = None, call=None
     data, _mapping = redactor.redact(data)
     try:
         answer = call(task=TASK, messages=[{"role": "system", "content": RUBRIC}, {"role": "user", "content": data}],
-                      max_tokens=120 * len(cards) + 60, temperature=0.0, tools=None, timeout=WAIT_S - 5)
+                      max_tokens=120 * len(cards) + 60 + REASONING_TOKEN_ALLOWANCE, temperature=0.0, tools=None,
+                      timeout=WAIT_S - 5)
         text = answer if isinstance(answer, str) else (answer.choices[0].message.content if hasattr(answer, "choices")
                                                          else answer["choices"][0]["message"]["content"])
         rows = json.loads(re.search(r"\[.*\]", text or "", re.S).group(0))

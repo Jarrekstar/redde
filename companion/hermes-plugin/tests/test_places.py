@@ -232,6 +232,32 @@ class ToolAndLoopTests(Base):
             places.sample_area(self.home, self.now + h * 3600, get=lambda url: {"address": {"town": "Érd"}})
         self.assertEqual(places.towns(self.home, self.now + 5 * 3600)[0]["value"], "Érd")
 
+    def test_a_held_old_places_lock_does_not_block_places_state(self):
+        """Old processes (pre-fix code, up for days) hold places.lock for ever after their old
+        self-deadlock: `_locked` uses places-data.lock, so a read/write still completes."""
+        import fcntl
+        import threading
+        folder = self.home / "redde-push"
+        folder.mkdir(parents=True, exist_ok=True)
+        old = open(folder / "places.lock", "w")
+        self.addCleanup(old.close)
+        fcntl.flock(old, fcntl.LOCK_EX)              # another process's handle, held throughout
+        done = []
+
+        def work():
+            places.offer(self.home, "tesla", *SPAR, accuracy_m=5, at=self.now)
+            with places.changing(self.home) as state:
+                state["probe"] = 1
+            done.append(places.load(self.home).get("probe"))
+
+        worker = threading.Thread(target=work, daemon=True)
+        started = time.monotonic()
+        worker.start()
+        worker.join(1.0)
+        self.assertEqual(done, [1], "places state read and written while places.lock is held")
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertTrue((folder / "places-data.lock").is_file())
+
     def test_routines_loop_lock_does_not_deadlock_places_write(self):
         """Gap 1: routines.py previously used rooms_lock('places') which collided with places.lock
         inside places._locked(), self-deadlocking before places.json was ever written."""

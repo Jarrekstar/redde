@@ -150,9 +150,13 @@ def _path(home: Path) -> Path:
 
 @contextmanager
 def _locked(home: Path):
+    # The lock file is places-data.lock, not places.lock: older Redde processes still running the
+    # pre-fix code (a dashboard process up for days, say) hold places.lock for ever after their old
+    # self-deadlock, and every newer process would then block for ever waiting for it. A new name
+    # sidesteps them.
     folder = Path(home) / "redde-push"
     folder.mkdir(parents=True, exist_ok=True)
-    lock_path = str((folder / "places.lock").resolve())
+    lock_path = str((folder / "places-data.lock").resolve())
     held = getattr(_lock_state, "held", None)
     if held is None:
         held = _lock_state.held = {}
@@ -163,7 +167,7 @@ def _locked(home: Path):
         finally:
             held[lock_path] -= 1
         return
-    handle = open(os.open(folder / "places.lock", os.O_WRONLY | os.O_CREAT, 0o600), "w")
+    handle = open(os.open(folder / "places-data.lock", os.O_WRONLY | os.O_CREAT, 0o600), "w")
     try:
         try:
             import fcntl
