@@ -221,9 +221,15 @@ class ToolAndLoopTests(Base):
         (self.home / ".env").write_text("")
         places._save(self.home, {**places.load(self.home), "ha_read_at": time.time(), "area_at": time.time()})
         self.assertEqual(places.look(self.home, store), 1)
-        made = read(key, "dev-z", relay.pushes[-1]["payload"])
-        self.assertEqual((made["k"], made.get("l")), ("ideas", "now"))
+        # (2026-12-15: the notice is a briefing a tap opens whole; the check-off card goes quietly beside it.)
+        notes = [read(key, "dev-z", p["payload"]) for p in relay.pushes]
+        loud = [m for m in notes if not m.get("z")]
+        self.assertEqual(len(loud), 1, "one notification that rings")
+        made = loud[0]
+        self.assertEqual((made["k"], made.get("x"), made.get("i"), made.get("l")), ("routine", "brief", "place-arrival", "now"))
+        self.assertEqual((made["t"], made["b"]), ("🛒 At Spar", "milk"))
         self.assertNotIn("z", made, "asked for: never quiet")
+        self.assertEqual([(m["k"], m.get("z")) for m in notes if m.get("z")], [("ideas", "drawer")])
         self.assertEqual(trace.read(self.home)[-1]["code"], "errand")
 
     def test_towns_from_area_history(self):

@@ -174,8 +174,17 @@ class Pipeline(unittest.TestCase):
             self.assertNotIn(internal, " ".join(i["text"] for i in items))
         cards = places.cards_for(errands[0])
         shown = json.dumps([{k: c[k] for k in ("title", "why")} for c in cards], ensure_ascii=False)
-        for want in ("123 456", "555000111", "LPP Hungary Kft.", "FOXPOST A-BOX Budaörs Tesco", "Dec 16", "Dec 20"):
+        # (2026-12-15: cards and notice carry the codes only; sender, locker and far deadlines stay on
+        # the Parcel pickups list item, not on what pops up: the owner found them a data log.)
+        for want in ("123 456", "555000111"):
             self.assertIn(want, shown)
+        notice = places.notice_for(errands[0], now=DEC15_NOON)
+        self.assertEqual(notice["title"], "📦 2 parcels waiting at Tesco")
+        for want in ("123 456", "555000111"):
+            self.assertIn(want, notice["body"])
+        for said in (shown, json.dumps(notice, ensure_ascii=False)):
+            for gone in ("LPP Hungary Kft.", "FOXPOST A-BOX Budaörs Tesco", "nothing to pay", "paid"):
+                self.assertNotIn(gone, said)
         for internal in ("CLFOX", "1076145315", "Z0000000001"):
             self.assertNotIn(internal, json.dumps(cards, ensure_ascii=False))
         state = parcels.load(self.home)
@@ -192,7 +201,8 @@ class Pipeline(unittest.TestCase):
         self.assertTrue(items[0]["text"].endswith("by Mon Dec 14 11:52"), items[0]["text"])
         cards = json.dumps(places.cards_for(places.errands(self.home)[0]), ensure_ascii=False)
         self.assertIn("pay 4560 ft first", cards.lower())
-        self.assertIn("opening code follows in a second mail", cards)
+        # (2026-12-15: the card names the payment code as such; the notice says the rest.)
+        self.assertIn("Payment code 000111, not the opening code", cards)
         second = self.ingest(C4, DEC09_NOON + 600)
         self.assertEqual(second["key"], first["key"])
         self.assertEqual(len(parcels.load(self.home)["parcels"]), 1)

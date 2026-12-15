@@ -534,10 +534,36 @@ def sweep(home: Path, now: float | None = None) -> int:
     return expired
 
 
+#: Words of a "which one" that name no parcel ("I collected the Alza one").
+_NOT_NAMES = {"i", "ive", "the", "a", "an", "one", "my", "it", "from", "at", "parcel", "parcels", "package", "packet",
+              "csomag", "collected", "picked", "pick", "up", "got", "have", "box", "locker", "and", "of", "on"}
+
+
+def _names(text: str) -> list[str]:
+    return [w for w in places.fold(text).split() if w not in _NOT_NAMES]
+
+
+def _named(wanted: list[str], rec: dict) -> bool:
+    """The words name this parcel: its code, whole ("795591", "795 591"), when they give digits,
+    and every other word the start of a word of its courier, item, sender, locker or place ("alza"
+    names an AlzaBox parcel)."""
+    hay = places.fold(" ".join(str(rec.get(k) or "") for k in ("courier", "display", "sender", "item", "locker", "address"))
+                      + f" {(rec.get('place') or {}).get('n', '')}").split()
+    codes = {re.sub(r"\D", "", str(rec.get(k) or "")) for k in ("code", "code_display", "auth_code")} - {""}
+    digits = "".join(w for w in wanted if w.isdigit())
+    words = [w for w in wanted if not w.isdigit()]
+    if digits and digits not in codes:
+        return False
+    return all(any(h.startswith(w) for h in hay) for w in words) and bool(words or digits)
+
+
 def mark_collected(home: Path, query: str, now: float | None = None) -> int:
-    """Marks matching open parcels as collected (e.g. when the user says they picked them up)."""
+    """Marks the open parcels the person names as collected ("I collected the Alza one": `query`
+    "Alza"), checks their list items off, and so drops them from every later arrival notice; the
+    others stay. Words are matched at the start of the parcel's courier, item, sender, locker or
+    place words, or a code whole. How many were marked; none when the words name nothing."""
     now = time.time() if now is None else now
-    wanted = set(places.fold(query).split())
+    wanted = _names(query)
     if not wanted:
         return 0
     done = 0
@@ -546,15 +572,33 @@ def mark_collected(home: Path, query: str, now: float | None = None) -> int:
         for rec in state["parcels"].values():
             if rec.get("status") not in ("ready", "ready_unpaid", "waiting"):
                 continue
-            hay = set(places.fold(
-                f"{rec.get('courier', '')} {rec.get('sender', '')} {rec.get('locker', '')} "
-                f"{(rec.get('place') or {}).get('n', '')} {rec.get('address', '')}"
-            ).split())
-            if wanted <= hay:
+            if _named(wanted, rec):
                 rec["status"] = "collected"
                 rec["collected_at"] = now
                 rec["updated_at"] = now
                 _check_off_item(home, rec.get("list_id"), rec.get("item_id"), now)
+                done += 1
+        if done:
+            _save(home, state)
+    return done
+
+
+def collected_from_list(home: Path, now: float | None = None) -> int:
+    """A parcel whose Parcel pickups item was checked off (`redde_list` 'check', the app, a Do It on
+    its card) is collected: a reminder mail for it no longer puts it back (`ingest` leaves a
+    collected parcel alone). How many."""
+    now = time.time() if now is None else now
+    from . import lists
+    ticked = {(k.get("id"), i.get("id")) for k in lists.load(home) for i in k.get("items") or [] if i.get("done")}
+    if not ticked:
+        return 0
+    done = 0
+    with _locked(home):
+        state = load(home)
+        for rec in state["parcels"].values():
+            if rec.get("status") in ("ready", "ready_unpaid") and (rec.get("list_id"), rec.get("item_id")) in ticked:
+                rec["status"] = "collected"
+                rec["collected_at"] = rec["updated_at"] = now
                 done += 1
         if done:
             _save(home, state)
@@ -715,9 +759,15 @@ def _status_text(home: Path, now: float) -> str:
 
 
 def slash(home: Path, words: list[str]) -> str:
-    """`/redde-push parcels [status]`, `parcels test`, `parcels repair on|off`."""
+    """`/redde-push parcels [status]`, `parcels test`, `parcels repair on|off`, `parcels collected
+    <which>` (fork: one parcel the person says they have, by courier, item, sender or code)."""
     now = time.time()
     verb = (words[:1] or ["status"])[0].lower()
+    if verb == "collected":
+        which = " ".join(words[1:])
+        done = mark_collected(home, which, now)
+        return (f"Marked {done} parcel{'s' if done != 1 else ''} collected; the others stay on the arrival notice."
+                if done else f"No open parcel matches {which!r}.")
     if verb == "test":
         result = engine.selftest(home)
         return "\n".join(result["lines"])

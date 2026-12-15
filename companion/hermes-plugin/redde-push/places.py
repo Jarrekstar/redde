@@ -51,8 +51,7 @@ How often each provider's fix actually changes, moving and still, is counted (`m
 it"): an errand place's open items also come when a fresh fix of the owner's own tracker (at most
 120 s old, accurate to 100 m: `APPROACH_FIX_AGE_S`, `APPROACH_ACCURACY_M`) is within `APPROACH_M`
 (400 m) of the pin, counting its accuracy in his favour (distance minus accuracy). No stop, no
-dwell, no direction: a drive-past counts. The card says how far: "About 340 m from Spar" (the stop
-and "there" rules above still say "You're at Spar").
+dwell, no direction: a drive-past counts. (The notice says no distance: see "How the notice looks".)
 - One notice a pass: any notice (approach, stopped or there) disarms the place; it re-arms once a
   fix of his tracker observed after the notice is more than `REARM_M` (600 m) from the pin, and two
   notices for one place are at least `COOLDOWN_S` (15 min) apart. So an approach notice at 380 m and
@@ -66,6 +65,18 @@ and "there" rules above still say "You're at Spar").
 - Off: REDDE_PLACE_APPROACH=off (the process environment or any profile's .env) brings back the
   old rule exactly: stopped or there only, again after 4 h.
 `/redde-push places` shows, per errand place, armed or disarmed, the last notice and why.
+
+**How the notice looks** (2026-12-15, the owner's first real run: a tap opened the chat list, and the
+card read like a data log): `look` sends it as a briefing-style note (`arrive`: `k` "routine", `x`
+"brief", `i` "place-arrival", `p` "default", no bot or run session), which Redde opens whole on a tap
+(its `Notifier.route`, `task == "brief"`), and keeps under one job (Drawer Only / Don't Show work on
+it). Short and warm (`notice_for`): "📦 2 parcels waiting at Tesco" with a line per parcel ("Alza
+locker: 795 591"), "📦 Your FOXPOST parcel is waiting at Tesco" / "Code: 222581511", "🛒 At Spar" /
+"milk, eggs" (Near on approach). Said only when there is something to pay (a pay-first parcel's
+amount and its payment code, named as not the opening code; cash on delivery) or the pickup ends
+within 24 h ("due today", "due tomorrow"); never the sender, the locker, the distance, "paid". The
+check-off cards (`cards_for`, Do It ticks the item off) go beside it as an ideas note marked quiet
+(`z` "drawer"): one buzz a visit.
 """
 from __future__ import annotations
 
@@ -734,13 +745,18 @@ def errands(home: Path) -> list[dict]:
     from . import lists
     found: dict[str, dict] = {}
     for kept in lists.load(home):
+        try:   # (how the list looks in Redde: a notice's emoji)
+            shown = lists.look(kept)
+            look = {"kind": shown["kind"]}
+        except Exception:
+            look = {}
         for item in kept.get("items") or []:
             place = item.get("place") or kept.get("place")
             if item.get("done") or not isinstance(place, dict) or not place.get("n"):
                 continue
             entry = found.setdefault(_key(place), {"key": _key(place), "place": place, "items": []})
             row = {"list": kept.get("title"), "list_id": kept.get("id"), "id": item.get("id"),
-                   "text": item.get("text")}
+                   "text": item.get("text"), **look}
             if isinstance(item.get("parcel"), dict):
                 row["parcel"] = item["parcel"]
             entry["items"].append(row)
@@ -751,25 +767,132 @@ def _visit(state: dict, key: str) -> dict:
     return state.setdefault("visits", {}).setdefault(key, {})
 
 
+# ---- what the person reads (fork, 2026-12-15: "too utilitarian") ---------------------------------
+# One short, warm notice per visit: the place by its everyday name, one line per parcel with its
+# opening code, and nothing else unless there is something to pay or the pickup ends within a day.
+# No sender, no distance, no locker description, no "paid"/"nothing to pay", no ids, no markdown.
+# The same words for the approach notice and for "there": only a shopping errand says At or Near.
+
+#: How a courier's own name reads on a notice line ("Alza locker: 795 591") and in a sentence
+#: ("Your Alza parcel"), by its folded display name; anything else as the courier calls itself.
+_COURIER_LINE = {"alzabox": "Alza locker", "alza": "Alza locker"}
+_COURIER_WORD = {"alzabox": "Alza", "alza": "Alza", "foxpost z box": "FOXPOST", "foxpost a box": "FOXPOST"}
+DUE_SOON_S = 24 * 3600.0
+
+
+def short_place(place: dict | str) -> str:
+    """A place as said in a sentence: its first part ("Tesco" of "Tesco, 2040 Budaörs, Kinizsi út"),
+    accents and all."""
+    name = str(place.get("n") if isinstance(place, dict) else place or "").strip()
+    return (name.split(",")[0].strip() or name)[:40]
+
+
+def _courier(parcel: dict) -> tuple[str, str]:
+    """(its notice line's label, its name in a sentence)."""
+    display = str(parcel.get("display") or parcel.get("courier") or "Parcel").strip()
+    folded = fold(display)
+    return _COURIER_LINE.get(folded, display), _COURIER_WORD.get(folded, display)
+
+
+def _pay_first(parcel: dict) -> bool:
+    """A parcel that opens only once paid (a Z-BOX's): no opening code yet."""
+    return str(parcel.get("status") or "") == "ready_unpaid" or (not parcel.get("code") and bool(parcel.get("auth_code")))
+
+
+def _due(parcel: dict, now: float) -> str:
+    """"due today" / "due tomorrow" when the pickup ends within 24 h, else "" (Budapest's day)."""
+    deadline = _num(parcel.get("deadline_ts"))
+    if deadline is None or not now <= deadline <= now + DUE_SOON_S:
+        return ""
+    from . import parcellayouts
+    days = (parcellayouts.local_dt(deadline).date() - parcellayouts.local_dt(now).date()).days
+    return "due today" if days <= 0 else "due tomorrow"
+
+
+def _parcel_words(parcel: dict, now: float) -> dict:
+    """One parcel as the notice says it: `line` ("FOXPOST: 222581511"), `alone` (the body when it is
+    the only one), `card` (its check-off card's title and why)."""
+    label, word = _courier(parcel)
+    due = _due(parcel, now)
+    if _pay_first(parcel):
+        amount = str(parcel.get("cod") or "the amount due")
+        auth = str(parcel.get("auth_code") or "")
+        paying = f"pay {amount} first" + (f" (payment code {auth}, not the opening code)" if auth else "")
+        after = "The opening code comes by mail once it's paid."
+        line = f"{label}: {paying}" + (f", {due}" if due else "")
+        alone = f"Pay {amount} first" + (f" with payment code {auth}" if auth else "") + (f", {due}" if due else "") \
+            + f". {after}" + (" The payment code doesn't open the locker." if auth else "")
+        return {"line": line, "alone": alone, "word": word,
+                "card": (f"{label}: pay {amount} first", f"Payment code {auth}, not the opening code." if auth else after)}
+    code = str(parcel.get("code_display") or parcel.get("code") or "").strip()
+    extra = []
+    if parcel.get("cod") and not parcel.get("cod_paid"):
+        extra.append(f"{parcel['cod']} to pay")
+    if due:
+        extra.append(due)
+    tail = f" ({', '.join(extra)})" if extra else ""
+    return {"line": f"{label}: {code}{tail}" if code else f"{label}{tail}",
+            "alone": f"Code: {code}{tail}" if code else (_first_up(", ".join(extra)) or "It's ready to collect."),
+            "word": word, "card": (f"{label}: {code}" if code else label, _first_up(", ".join(extra)))}
+
+
+def _first_up(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _errand_emoji(items: list[dict]) -> str:
+    """🛒 for a shopping list's errand (or one whose list can't be told), else 📍."""
+    kinds = {str(i.get("kind") or "") for i in items}
+    return "🛒" if "shopping" in kinds or not kinds - {""} else "📍"
+
+
+def notice_for(errand: dict, dist: float | None = None, now: float | None = None) -> dict:
+    """The one notification for an errand's place: {title, body}. `dist` set: the approach notice
+    (said the same, but a shopping errand says Near, not At). Parcels first, a line each; other
+    items after, on one line."""
+    now = time.time() if now is None else now
+    items = errand.get("items") or []
+    place = short_place(errand["place"])
+    boxes = [i for i in items if isinstance(i.get("parcel"), dict)][:5]
+    others = [str(i.get("text") or "").strip() for i in items if not isinstance(i.get("parcel"), dict)]
+    others = [t for t in others if t]
+    said = [_parcel_words(i["parcel"], now) for i in boxes]
+    if len(said) == 1:
+        title = f"📦 Your {said[0]['word']} parcel is waiting at {place}"
+        lines = [said[0]["alone"]]
+    elif said:
+        title = f"📦 {len(said)} parcels waiting at {place}"
+        lines = [s["line"] for s in said]
+    else:
+        title = f"{_errand_emoji(items)} {'At' if dist is None else 'Near'} {place}"
+        lines = []
+    if others:
+        listed = ", ".join(others)
+        lines.append(f"🛒 Also: {listed}" if said else listed)
+    return {"title": title[:80], "body": "\n".join(lines)}
+
+
 def card_for(errand: dict, dist: float | None = None) -> dict:
-    """The card for being at an errand's place (`dist` None), or near it (`dist` metres away: the
-    approach notice): taken, it checks the items off."""
-    place = errand["place"]["n"]
+    """The check-off card for an errand's place, kept in Redde's deck beside the notice: Do It
+    checks the items off. Words only, no distance or list bookkeeping."""
+    place = short_place(errand["place"])
     texts = [i["text"] for i in errand["items"]]
     lists_named = sorted({str(i["list"]) for i in errand["items"]})
-    head, where_ = ((f"At {place}", f"You're at {place}") if dist is None
-                    else (f"Near {place}", f"About {_metres(dist)} m from {place}"))
+    head = f"At {place}" if dist is None else f"Near {place}"
+    it = "them" if len(texts) > 1 else "it"
     return {"title": f"{head}: {', '.join(texts)}"[:60],
-            "why": f"{where_}, and these are still on {', '.join(lists_named)}",
-            "request": f"I got them at {place}: check off {', '.join(texts)} on {', '.join(lists_named)}"}
+            "why": f"Do It ticks {it} off once you have {it}.",
+            "request": f"I got them at {errand['place']['n']}: check off {', '.join(texts)} on {', '.join(lists_named)}"}
 
 
-def cards_for(errand: dict, dist: float | None = None) -> list[dict]:
-    """One self-contained notification's cards for arriving at a place (`dist` None) or getting near
-    it (`dist` metres away): one card for short errands, or one card per parcel/item (in a single
-    push) so every locker code and deadline fits intact."""
+def cards_for(errand: dict, dist: float | None = None, now: float | None = None) -> list[dict]:
+    """The check-off cards for an errand's place: one for a short shopping errand, else one per
+    parcel or item, each worded as the notice's line for it (the code, what to pay), so the card
+    is as self-contained as the notice."""
+    now = time.time() if now is None else now
     items = errand.get("items") or []
-    place = errand["place"]["n"]
+    place_name = errand["place"]["n"]
+    place = short_place(errand["place"])
     if not items:
         return []
     head = f"At {place}" if dist is None else f"Near {place}"
@@ -781,52 +904,20 @@ def cards_for(errand: dict, dist: float | None = None) -> list[dict]:
         text = str(item.get("text") or "")
         list_name = str(item.get("list") or "Parcel pickups")
         parcel = item.get("parcel") if isinstance(item.get("parcel"), dict) else None
-        if parcel and parcel.get("title"):
-            # fork: parcels.py writes the card itself (courier, item or sender, locker, code, COD, deadline);
-            # where he is goes after it when it fits, never instead of any of it.
-            why, title = str(parcel.get("why") or ""), str(parcel["title"])
-            said = ([f"at {place}"] if dist is None
-                    else [f"about {_metres(dist)} m from {place}", f"{_metres(dist)} m away"])
-            for where_ in said:
-                if len(why) + len(where_) + 3 <= 120:
-                    why = f"{why} · {where_}" if why else where_[0].upper() + where_[1:]
-                    break
-            else:
-                if dist is not None and len(title) + len(f" · {_metres(dist)} m away") <= 60:
-                    title = f"{title} · {_metres(dist)} m away"
-            cards.append({"title": title[:60], "why": why[:120],
-                          "request": f"Picked up at {place}: check off {text} on {list_name}"[:300]})
-        elif parcel:
-            courier = parcel.get("courier") or "Parcel"
-            code = parcel.get("code")
-            auth = parcel.get("auth_code")
-            cod = parcel.get("cod")
-            deadline = parcel.get("deadline_label") or parcel.get("deadline") or ""
-            who = parcel.get("sender") or parcel.get("item") or ""
-            title_parts = [courier]
-            if code:
-                title_parts.append(f"code {code}")
-            elif auth:
-                title_parts.append(f"auth {auth} (pay first)")
-            if cod:
-                title_parts.append(cod)
-            title = " · ".join(title_parts)[:60]
-            why_parts = [f"At {place}" if dist is None else f"About {_metres(dist)} m from {place}"]
-            if who:
-                why_parts.append(who)
-            if deadline:
-                why_parts.append(f"by {deadline}")
-            if parcel.get("locker") and fold(parcel["locker"]) not in fold(place):
-                why_parts.append(parcel["locker"])
-            why = " · ".join(why_parts)[:120]
-            request = f"Picked up at {place}: check off {text} on {list_name}"[:300]
-            cards.append({"title": title, "why": why, "request": request})
+        if parcel:
+            title, why = _parcel_words(parcel, now)["card"]
+            why = " ".join(p if p.endswith(".") else f"{p}." for p in (why, f"Waiting at {place}; Do It ticks it off once it's yours") if p)
+            cards.append({"title": title[:60], "why": core_clip(why, 120),
+                          "request": f"Picked up at {place_name}: check off {text} on {list_name}"[:300]})
         else:
-            where_ = f"You're at {place}" if dist is None else f"About {_metres(dist)} m from {place}"
-            cards.append({"title": f"{head}: {text}"[:60],
-                          "why": f"{where_}, still on {list_name}"[:120],
-                          "request": f"I got it at {place}: check off {text} on {list_name}"[:300]})
+            cards.append({"title": f"{head}: {text}"[:60], "why": "Do It ticks it off once you have it.",
+                          "request": f"I got it at {place_name}: check off {text} on {list_name}"[:300]})
     return cards
+
+
+def core_clip(text: str, limit: int) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def attach(home: Path, args: dict, said: dict, now: float | None = None, get=None, asker=None, reader=None,
@@ -1023,11 +1114,12 @@ def _open(errand: dict, now: float) -> dict:
     return {**errand, "items": [i for i in errand.get("items") or [] if not gone(i)]}
 
 
-def visits(home: Path, now: float | None = None, asker=None, send=None, multi: bool = False) -> int:
+def visits(home: Path, now: float | None = None, asker=None, send=None, multi: bool = False, notify=None) -> int:
     """Checks presence at each errand's place (Frog P2e), and his approach to it. A card goes once a
     visit is verified or (approach notice on) he is within 400 m, while the place is armed and out of
     its cooldown (off: not carded in the last 4 h); `send(card) -> bool` (or `send(cards) -> bool`
-    when `multi=True`). How many notifications went."""
+    when `multi=True`), or `notify(errand, dist, now) -> bool` (`look`: the briefing-style notice,
+    `dist` None for "there"). How many notifications went."""
     now = time.time() if now is None else now
     pending = [e for e in (_open(e, now) for e in errands(home)) if e["items"]]
     if not pending:
@@ -1084,9 +1176,15 @@ def visits(home: Path, now: float | None = None, asker=None, send=None, multi: b
         elif nearest is not None and nearest["gap"] <= APPROACH_M:
             about = nearest["dist"]
             said = f"approach, about {_metres(about)} m ({nearest['label']}, {ago(now - nearest['at'])})"
-        if said and send is not None:
-            payload = cards_for(errand, about) if multi else card_for(errand, about)
-            if payload and send(payload):
+        if said and (send is not None or notify is not None):
+            if notify is not None:
+                ok = bool(notify(errand, about, now))
+            elif send is not None:
+                payload = cards_for(errand, about, now) if multi else card_for(errand, about)
+                ok = bool(payload) and bool(send(payload))
+            else:
+                ok = False
+            if ok:
                 visit["carded"] = visit["noticed"] = now
                 visit["notice_why"] = said
                 visit.pop("verified_until", None)
@@ -1143,8 +1241,7 @@ def towns(home: Path, now: float | None = None, most: int = 3) -> list[dict]:
 # ---- the loop -----------------------------------------------------------------------------------
 
 def look(home: Path, store, now: float | None = None) -> int:
-    """From the schedules' loop: HA read when due, an area sample, errand visits. Cards sent."""
-    from . import ideas
+    """From the schedules' loop: HA read when due, an area sample, errand visits. Notices sent."""
     now = time.time() if now is None else now
     state = load(home)
     from . import home as sensed
@@ -1163,15 +1260,48 @@ def look(home: Path, store, now: float | None = None) -> int:
     except Exception:
         log.debug("redde-push: area sample failed", exc_info=True)
 
-    def send(cards: list[dict]) -> bool:
-        from . import trace
-        cards = cards if isinstance(cards, list) else [cards]
-        answer = ideas.offer(store, home, "default", "Redde", cards, level="now", dialed=True, kinds=["errand"])
-        trace.write(home, {"route": "loud" if "sent" in answer else "failed", "code": "errand",
-                           "titles": [c["title"] for c in cards], "note": answer.get("note") or "", "gated": False})
-        return "sent" in answer
+    def notify(errand: dict, dist: float | None, at: float) -> bool:
+        return arrive(home, store, errand, dist, at)
 
-    return visits(home, now, send=send, multi=True)
+    return visits(home, now, notify=notify)
+
+
+#: The arrival notice's job id: it is kept on the phone as a briefing of this one job (`x` "brief",
+#: `i`), so a tap opens it whole, its runs are one card in the deck, and Redde's own per-job choices
+#: (Drawer Only, Don't Show) work on it.
+ARRIVAL_JOB = "place-arrival"
+
+
+def arrive(home: Path, store, errand: dict, dist: float | None = None, now: float | None = None) -> bool:
+    """The one notification for an errand's place (fork, 2026-12-15): a briefing-style note (`k`
+    "routine", `x` "brief", `i` ARRIVAL_JOB, `p` "default", no bot, no run session), so a tap opens
+    it whole over the chat list (Redde's `Notifier.route`, `task == "brief"`), marked "now" (he asked
+    for it). Then, only if it went, the check-off cards (`cards_for`) as an ideas note marked quiet
+    (`z` "drawer": no sound, no banner), so Do It still checks the parcel off from Redde's deck. One
+    buzz a visit. Whether the notice went."""
+    from . import core, gate, ideas, routines, trace
+    now = time.time() if now is None else now
+    said = notice_for(errand, dist, now)
+    made = core.marked(core.routine_note("default", "", said["title"], said["body"], brief=ARRIVAL_JOB), "now")
+    targets = store.unmuted(store.devices, routines.job_mute("default", ARRIVAL_JOB))   # (Don't Show on it)
+    if not targets:
+        trace.write(home, {"route": "failed", "code": "errand", "titles": [said["title"]],
+                           "note": "no phone to notify", "gated": False})
+        return False
+    routines.quiet_if_drawer_only(store, "default", made)
+    gate.screen_safely(home, made, ["errand"], "redde", now)   # ("now": passes, traced)
+    sent = core.Pusher(store).send(targets, made)
+    if sent:
+        cards = cards_for(errand, dist, now)
+        try:
+            if cards:
+                ideas.offer(store, home, "default", "Redde", cards, now=now, level="now", dialed=True,
+                            kinds=["errand"], quiet=True)
+        except Exception:
+            log.debug("redde-push: the arrival's check-off cards didn't go", exc_info=True)
+    trace.write(home, {"route": "loud" if sent else "failed", "code": "errand", "titles": [said["title"]],
+                       "note": made.get("m") or "", "gated": False})
+    return bool(sent)
 
 
 def _gaps(gaps: list) -> dict:

@@ -37,6 +37,7 @@ class Approach(LifeBase):
         lists.change(self.home, {"action": "make", "title": "Groceries", "kind": "shopping"})
         self.errand(["sour cream"], "Spar", PIN)
         self.cards = []
+        self.notices = []   # (when, dist: None "there" else metres away, the notice)
 
     def errand(self, items, where, at):
         args = {"action": "add", "list": "Groceries", "items": items, "where": where, "lat": at[0], "lon": at[1]}
@@ -54,8 +55,12 @@ class Approach(LifeBase):
             if s["entity_id"] != self.OWNER_L360 and "latitude" in s["attributes"]:
                 s["attributes"]["latitude"], s["attributes"]["longitude"] = FAR_OFFICE
         self.read(states, now)
-        return places.visits(self.home, now, asker=lambda h: False,
-                             send=lambda c: self.cards.append((now, c)) or True, multi=True)
+
+        def notify(errand, dist, at):   # (the loop's own path: `look` sends `arrive`'s notice)
+            self.cards.append((now, places.cards_for(errand, dist, at)))
+            self.notices.append((now, dist, places.notice_for(errand, dist, at)))
+            return True
+        return places.visits(self.home, now, asker=lambda h: False, notify=notify)
 
     def drive(self, start_m, end_m, t0, step_s=30, kmh=KMH, pin=PIN):
         """Drives from `start_m` to `end_m` (north of the pin) at `kmh`, a fresh Life360 fix every
@@ -85,9 +90,11 @@ class ApproachTests(Approach):
         t = self.drive(-2100, -100, self.now)   # every 30 s at 45 km/h: ..., 600 m, 225 m, 100 m
         self.assertEqual(len(self.cards), 1, "one notice on the way in")
         at, cards = self.cards[0]
-        said = re.search(r"About (\d+) m from Spar", cards[0]["why"])
-        self.assertIsNotNone(said, cards[0]["why"])
-        self.assertIn(int(said.group(1)), (220, 230), "the first fix within 400 m, none at 600 m")
+        # (2026-12-15, the notice's wording: no distance is said any more; it is what `notify` is given.)
+        _, dist, notice = self.notices[0]
+        self.assertIsNotNone(dist, "an approach notice")
+        self.assertIn(places._metres(dist), (220, 230), "the first fix within 400 m, none at 600 m")
+        self.assertEqual(notice, {"title": "🛒 Near Spar", "body": "sour cream"})
         self.assertIn("sour cream", self.text(cards))
         t = self.stay(-150, t, t + 1800, kmh=3)          # crawls, then parks, inside 400 m for 30 min
         self.stay(-60, t, t + 1800)
@@ -96,7 +103,7 @@ class ApproachTests(Approach):
     def test_b_drive_past_one_on_approach_none_on_departure(self):
         self.drive(-2000, 2000, self.now)
         self.assertEqual(len(self.cards), 1)
-        self.assertIn("About", self.cards[0][1][0]["why"])
+        self.assertIsNotNone(self.notices[0][1], "an approach notice, not a stop")
 
     def test_c_back_after_15_min_is_a_second_notice(self):
         t = self.drive(-1500, 0, self.now)
@@ -123,7 +130,7 @@ class ApproachTests(Approach):
             self.tick(self.fix(metres, t - 5), t)
             t += 30
         self.assertEqual(len(self.cards), 1, "approach notice at 380 m")
-        self.assertIn("About 380 m from Spar", self.cards[0][1][0]["why"])
+        self.assertEqual(places._metres(self.notices[0][1]), 380, "the approach notice, at 380 m")
         self.tick(self.fix(-40, t - 5, kmh=0), t)           # stopped at 40 m after moving
         self.tick(self.fix(-40, t + 55, kmh=0), t + 60)
         self.stay(-40, t + 90, t + 1200)
@@ -134,7 +141,8 @@ class ApproachTests(Approach):
         self.tick(self.fix(-1500, t - 5), t)
         self.tick(self.fix(-30, t + 85, kmh=0), t + 90)    # the phone's next word: stopped at the shop
         self.assertEqual(len(self.cards), 1)
-        self.assertIn("You're at Spar", self.cards[0][1][0]["why"])
+        self.assertIsNone(self.notices[0][1], "a stop notice (there), not an approach")
+        self.assertEqual(self.notices[0][2]["title"], "🛒 At Spar")
         why = places.status(self.home, t + 90)["errands"][0]["notice"]["why"]
         self.assertIn("stopped about", why)
 
@@ -182,7 +190,8 @@ class ApproachTests(Approach):
         t = self.drive(2000, 0, t + 600)
         self.tick(self.fix(-30, t + 55, kmh=0), t + 60)    # stops after moving: the old card
         self.assertEqual(len(self.cards), 1)
-        self.assertIn("You're at Spar", self.cards[0][1][0]["why"])
+        self.assertIsNone(self.notices[0][1], "the old card: stopped there")
+        self.assertEqual(self.notices[0][2]["title"], "🛒 At Spar")
         t = self.drive(0, 1500, t + 600)
         t = self.drive(1500, 0, t + 1800)
         self.tick(self.fix(-30, t + 55, kmh=0), t + 60)
@@ -250,7 +259,9 @@ class ParcelCardTests(Approach):
         texts = parcels._texts(record)
         return {**record, "title": texts["title"], "why": texts["why"]}
 
-    def test_i_parcel_cards_keep_code_cod_and_deadline(self):
+    def test_i_parcel_cards_keep_code_and_what_to_pay(self):
+        # (2026-12-15: the cards say what the notice says, the code and anything to pay; no sender,
+        # locker, "paid", far deadline or distance any more: the owner found those a data log.)
         errand = {"key": "k", "place": {"n": "Tesco Budaörs", "lat": PIN[0], "lon": PIN[1]},
                   "items": [{"list": "Parcel pickups", "id": "a", "text": "AlzaBox · code 795 591", "parcel": self.parcel()},
                             {"list": "Parcel pickups", "id": "b", "text": "Foxpost · code 551 029",
@@ -258,15 +269,12 @@ class ParcelCardTests(Approach):
                                                    cod_paid=True)}]}
         for dist in (None, 340):
             cards = places.cards_for(errand, dist)
-            self.assertEqual(len(cards), 2, "one card per parcel, one notification")
+            self.assertEqual(len(cards), 2, "one card per parcel")
             text = self.text(cards)
-            for want in ("795 591", "551 029", "COD 12 490 Ft", "Wed Dec 16 23:59", "paid"):
+            for want in ("Alza locker: 795 591", "FOXPOST: 551 029", "12 490 Ft to pay", "Waiting at Tesco Budaörs"):
                 self.assertIn(want, text)
-            self.assertNotIn('"k"', text)
-            if dist:
-                self.assertIn("about 340 m from Tesco Budaörs", cards[0]["why"])
-            else:
-                self.assertIn("at Tesco Budaörs", cards[0]["why"])
+            for gone in ('"k"', "paid", "Kávéfőző", "Kinizsi", "Wed Dec 16", " m from", "m away"):
+                self.assertNotIn(gone, text)
 
     def test_i_approach_end_to_end_with_a_parcel_item(self):
         lists.change(self.home, {"action": "check", "list": "Groceries", "items": ["sour cream"]})
@@ -277,9 +285,9 @@ class ParcelCardTests(Approach):
         lists.save(self.home, kept)
         self.drive(-1500, 0, self.now)
         self.assertEqual(len(self.cards), 1)
-        text = self.text(self.cards[0][1])
-        for want in ("795 591", "COD 12 490 Ft", "Wed Dec 16 23:59", "m from Tesco Budaörs"):
-            self.assertIn(want, text)
+        self.assertIn("795 591", self.text(self.cards[0][1]))
+        self.assertEqual(self.notices[0][2], {"title": "📦 Your Alza parcel is waiting at Tesco Budaörs",
+                                              "body": "Code: 795 591 (12 490 Ft to pay)"})
 
 
 if __name__ == "__main__":

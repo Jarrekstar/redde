@@ -230,11 +230,20 @@ class ParcelsPipelineTests(unittest.TestCase):
             sent = places.look(self.home, store, now=later)
 
         self.assertEqual(sent, 1)
-        self.assertEqual(len(pushed), 1)
-        _, note = pushed[0]
+        # (2026-12-15: the arrival is a briefing a tap opens whole, with both codes; the check-off
+        # cards go beside it as a quiet ideas note, no sound or banner. One buzz.)
+        self.assertEqual(len(pushed), 2)
+        loud = [note for _, note in pushed if not note.get("z")]
+        self.assertEqual(len(loud), 1, "one notification that rings")
+        note = loud[0]
         self.assertEqual(note.get("l"), "now")
-        self.assertEqual(note.get("k"), "ideas")
-        cards = note.get("y") or []
+        self.assertEqual((note.get("k"), note.get("x"), note.get("i")), ("routine", "brief", "place-arrival"))
+        self.assertIn("842913", note["b"])
+        self.assertIn("551029", note["b"])
+        self.assertIn("12 490 Ft to pay", note["b"])
+        quiet = [note for _, note in pushed if note.get("z")]
+        self.assertEqual([(q["k"], q["z"], q.get("l")) for q in quiet], [("ideas", "drawer", "now")])
+        cards = quiet[0].get("y") or []
         self.assertEqual(len(cards), 2)
         blob = json.dumps(cards, ensure_ascii=False)
         self.assertIn("842913", blob)
