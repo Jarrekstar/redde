@@ -19,7 +19,8 @@ gate = importlib.import_module("redde-push.gate")
 mail = importlib.import_module("redde-push.mail")
 parcels = importlib.import_module("redde-push.parcels")
 places = importlib.import_module("redde-push.places")
-
+botchat = importlib.import_module("redde-push.botchat")
+trace = importlib.import_module("redde-push.trace")
 
 # Four realistic Hungarian/English courier mails matching the real-world Budaörs scenario.
 ALZA_MSG = {
@@ -230,22 +231,22 @@ class ParcelsPipelineTests(unittest.TestCase):
             sent = places.look(self.home, store, now=later)
 
         self.assertEqual(sent, 1)
-        # (2026-12-15: the arrival is a briefing a tap opens whole, with both codes; the check-off
-        # cards go beside it as a quiet ideas note, no sound or banner. One buzz.)
-        self.assertEqual(len(pushed), 2)
-        loud = [note for _, note in pushed if not note.get("z")]
-        self.assertEqual(len(loud), 1, "one notification that rings")
-        note = loud[0]
+        # (2026-12-15, "push plus cards" (botchat.py): ONE notification, Mr. Frog's, whose tap opens his
+        # Bot Chat; no briefing, no ideas note. Here there is no Bot Chat, so no cards: the notice alone.)
+        self.assertEqual(len(pushed), 1, "one notification, nothing beside it")
+        note = pushed[0][1]
         self.assertEqual(note.get("l"), "now")
-        self.assertEqual((note.get("k"), note.get("x"), note.get("i")), ("routine", "brief", "place-arrival"))
+        self.assertEqual((note.get("k"), note.get("p"), note.get("d")), ("routine", "mr-frog", "Mr. Frog"))
+        for absent in ("x", "i", "o", "s", "z"):
+            self.assertNotIn(absent, note)
         self.assertIn("842913", note["b"])
         self.assertIn("551029", note["b"])
         self.assertIn("12 490 Ft to pay", note["b"])
-        quiet = [note for _, note in pushed if note.get("z")]
-        self.assertEqual([(q["k"], q["z"], q.get("l")) for q in quiet], [("ideas", "drawer", "now")])
-        cards = quiet[0].get("y") or []
-        self.assertEqual(len(cards), 2)
-        blob = json.dumps(cards, ensure_ascii=False)
+        self.assertIn("no Bot Chat", trace.read(self.home)[-1]["cards"])
+        # What Mr. Frog is told to make the cards of, had he a chat: both parcels, with what to pay.
+        found = places.errands(self.home)
+        blob = botchat.prompt_for(found[0], later)
+        self.assertEqual(blob.count("\n- title "), 2)
         self.assertIn("842913", blob)
         self.assertIn("551029", blob)
         self.assertIn("12 490 Ft", blob)

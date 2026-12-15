@@ -130,6 +130,8 @@ def said(receipt: dict) -> str:
     line = f"{when} {receipt.get('route', '?')} [{code}] {titles}: {CODES.get(code, code)}"
     if receipt.get("route") == "saved" and receipt.get("ok") is False:
         line += " (the tool answered with an error: not saved)"
+    if receipt.get("cards"):   # fork: an arrival's cards in Mr. Frog's chat (botchat.py)
+        line += f" (cards: {receipt['cards']})"
     if receipt.get("budget") is not None:
         line += f" (budget {receipt.get('used', 0)}/{receipt['budget']})"
     return line

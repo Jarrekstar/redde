@@ -369,6 +369,8 @@ def _on_reply(session_id: str = "", assistant_response: str = "", platform: str 
         if platform == "cron" and isinstance(assistant_response, str) and (
                 routines.settle(assistant_response)[1] or watches.quiet(assistant_response)):
             return
+        if _arrival_reply(session_id):   # fork: Mr. Frog's answer to an arrival (botchat.py): its notice says it
+            return
         if _work_reply(session_id, assistant_response):   # a workstream's (work.py): its report says it
             return
         if isinstance(assistant_response, str) and assistant_response.strip():
@@ -675,17 +677,42 @@ def _on_turn_end(session_id: str = "", platform: str = "", turn_id: str = "", fa
             return
         if _work_ended(session_id, failed is True, interrupted is True):   # a workstream's (work.py)
             return
+        # fork: the end of Mr. Frog's turn for an arrival (botchat.py): its failure isn't pushed either.
+        arrival = _arrival_ended(session_id, failed is True)
         platform = platform or _platforms.get(session_id, "")
         turns, waiting = _watchers()
         turns.ended(session_id)
         waiting.forget(session_id)
         # Failed, and no reply went out for it: most turns Hermes calls failed still end on a
         # few words about what went wrong, and those have been sent as the reply.
-        if failed is True and platform not in NOBODYS and _replied.get(session_id) != turn_id:
+        if failed is True and not arrival and platform not in NOBODYS and _replied.get(session_id) != turn_id:
             why = core.clipped(str(turn_exit_reason or "").replace("_", " "), 120)
             _failed(session_id, platform, f"The turn ended with an error ({why})." if why else "The turn ended with an error.")
     except Exception:
         log.debug("redde-push: turn end hook failed", exc_info=True)
+
+
+# ---- fork: an arrival in Mr. Frog's chat (botchat.py) ----
+
+
+def _arrival_reply(session: str) -> bool:
+    """fork: Mr. Frog's answer to an arrival's hidden prompt (botchat.py), not pushed as a reply:
+    the arrival's one notification follows it. Once; a later reply in his chat is pushed as ever."""
+    try:
+        from . import botchat
+        return botchat.quiet_reply(_main_home(), session)
+    except Exception:
+        log.debug("redde-push: arrival reply check failed", exc_info=True)
+        return False
+
+
+def _arrival_ended(session: str, failed: bool) -> bool:
+    try:
+        from . import botchat
+        return botchat.quiet_end(_main_home(), session, failed)
+    except Exception:
+        log.debug("redde-push: arrival turn end failed", exc_info=True)
+        return False
 
 
 # ---- Workstreams (work.py, 1.22.0) ----
