@@ -160,6 +160,11 @@ def took(home: Path, message, now: float | None = None) -> bool:
     if not text or len(text) > 600:
         return False
     wanted = request_id(text)
+    try:    # fork: mark matching delivery receipt as tapped (receipts.py).
+        from . import receipts
+        receipts.record_tapped(home, wanted, now)
+    except Exception:
+        pass
     for receipt in reversed(trace.read(home, now - 3 * 86400)):
         if wanted in (receipt.get("reqs") or []) and receipt.get("route") in ("loud", "quiet", "pass"):
             trace.write(home, {"route": "taken", "code": "taken", "titles": receipt.get("titles") or [],
@@ -388,10 +393,18 @@ def register(ctx, home_of) -> None:
     def why_handle(args, **kwargs) -> str:
         args = args if isinstance(args, dict) else {}
         root = caller(Path(home_of()))[1]
-        found = trace.why(root, str(args.get("about") or ""), most=15)
+        about = str(args.get("about") or "")
+        found = trace.why(root, about, most=15)
+        deliveries = []
+        try:    # fork: delivery receipts (receipts.py).
+            from . import receipts
+            deliveries = [receipts.format_line(r) for r in receipts.recent(root, about, most=10)]
+        except Exception:
+            pass
         return json.dumps({"budget": f"{used(root, time.time())}/{budget(root)} today",
                            "gate": "on" if enabled(root) else "off",
-                           "receipts": [trace.said(r) for r in found] or ["nothing kept about that"]}, ensure_ascii=False)
+                           "receipts": [trace.said(r) for r in found] or ["nothing kept about that"],
+                           "deliveries": deliveries or ["no recent push deliveries recorded"]}, ensure_ascii=False)
 
     def wish_handle(args, **kwargs) -> str:
         args = args if isinstance(args, dict) else {}

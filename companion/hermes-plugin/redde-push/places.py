@@ -30,6 +30,7 @@ import logging
 import math
 import os
 import re
+import threading
 import time
 import unicodedata
 import urllib.parse
@@ -40,6 +41,7 @@ from pathlib import Path
 from . import envs
 
 log = logging.getLogger("redde_push")
+_lock_state = threading.local()
 
 FILE = "places.json"
 UA = "redde-push-fork/1 (personal Hermes plugin)"
@@ -86,6 +88,17 @@ def _path(home: Path) -> Path:
 def _locked(home: Path):
     folder = Path(home) / "redde-push"
     folder.mkdir(parents=True, exist_ok=True)
+    lock_path = str((folder / "places.lock").resolve())
+    held = getattr(_lock_state, "held", None)
+    if held is None:
+        held = _lock_state.held = {}
+    if held.get(lock_path, 0) > 0:
+        held[lock_path] += 1
+        try:
+            yield
+        finally:
+            held[lock_path] -= 1
+        return
     handle = open(os.open(folder / "places.lock", os.O_WRONLY | os.O_CREAT, 0o600), "w")
     try:
         try:
@@ -93,7 +106,11 @@ def _locked(home: Path):
             fcntl.flock(handle, fcntl.LOCK_EX)
         except (ImportError, OSError):
             pass
-        yield
+        held[lock_path] = 1
+        try:
+            yield
+        finally:
+            held[lock_path] = 0
     finally:
         handle.close()
 
@@ -182,12 +199,16 @@ def _fresh(fix: dict, now: float) -> bool:
 def where(home: Path, now: float | None = None, state: dict | None = None) -> dict:
     """The freshest fused fix, said plainly: known, lat, lon, accuracy_m, age_s, as_of, provider, note."""
     now = time.time() if now is None else now
-    fixes = (state if state is not None else load(home)).get("fixes") or {}
+    loaded = state if state is not None else load(home)
+    fixes = loaded.get("fixes") or {}
     fresh = [(p, f) for p, f in fixes.items() if _fresh(f, now)]
     if not fresh:
         newest = max(fixes.items(), key=lambda pf: float(pf[1].get("at") or 0), default=None)
         if newest is None:
-            return {"known": False, "note": "No location yet (Home Assistant's companion app, Life360 or the car)."}
+            problem = (loaded.get("ha") or {}).get("problem")
+            note = (f"No location yet (Home Assistant: {problem})." if problem
+                    else "No location yet (Home Assistant's companion app, Life360 or the car).")
+            return {"known": False, "note": note}
         age = max(0.0, now - float(newest[1].get("at") or 0))
         return {"known": False, "stale": True, "age_s": round(age), "as_of": ago(age), "provider": newest[0],
                 "note": f"The last location is from {ago(age)} ({newest[0]}), too old or rough to tell where they are."}
@@ -223,7 +244,8 @@ def ha(root: Path) -> dict | None:
     """{url, key, person} when a profile's .env reaches Home Assistant."""
     found = envs.find(root, HA_URLS, HA_KEYS, HA_PERSON)
     if found:
-        found["person"] = found.pop("user", None) or ""
+        # HASS_PERSON may live in another profile's .env than HASS_URL/HASS_TOKEN.
+        found["person"] = found.pop("user", None) or envs.key(root, HA_PERSON) or ""
     return found
 
 
@@ -264,10 +286,17 @@ def ha_read(home: Path, root: Path | None = None, now: float | None = None, fetc
     states = (fetch or (lambda: _ha_request(cfg, "GET", "/api/states")))()
     if not isinstance(states, list):
         return 0
-    person = _owner(states, cfg.get("person") or "")
+    wanted = cfg.get("person") or ""
+    person = _owner(states, wanted)
     if person is None:
+        candidates = sorted(str(s.get("entity_id")) for s in states
+                            if str(s.get("entity_id") or "").startswith("person."))
+        if wanted:
+            problem = f"HASS_PERSON={wanted!r} not found (available: {', '.join(candidates) or 'none'})"
+        else:
+            problem = f"no single person entity: set HASS_PERSON ({', '.join(candidates) or 'none found'})"
         with changing(home) as state:
-            state["ha"] = {"at": now, "problem": "no single person entity: set HASS_PERSON"}
+            state["ha"] = {"at": now, "problem": problem, "candidates": candidates}
         return 0
     by_id = {s.get("entity_id"): s for s in states}
     trackers = [by_id[t] for t in (person.get("attributes") or {}).get("device_trackers") or [] if t in by_id]
@@ -373,8 +402,11 @@ def errands(home: Path) -> list[dict]:
             if item.get("done") or not isinstance(place, dict) or not place.get("n"):
                 continue
             entry = found.setdefault(_key(place), {"key": _key(place), "place": place, "items": []})
-            entry["items"].append({"list": kept.get("title"), "list_id": kept.get("id"), "id": item.get("id"),
-                                   "text": item.get("text")})
+            row = {"list": kept.get("title"), "list_id": kept.get("id"), "id": item.get("id"),
+                   "text": item.get("text")}
+            if isinstance(item.get("parcel"), dict):
+                row["parcel"] = item["parcel"]
+            entry["items"].append(row)
     return list(found.values())
 
 
@@ -390,6 +422,53 @@ def card_for(errand: dict) -> dict:
     return {"title": f"At {place}: {', '.join(texts)}"[:60],
             "why": f"You're at {place}, and these are still on {', '.join(lists_named)}",
             "request": f"I got them at {place}: check off {', '.join(texts)} on {', '.join(lists_named)}"}
+
+
+def cards_for(errand: dict) -> list[dict]:
+    """One self-contained notification's cards for arriving at a place: one card for short errands,
+    or one card per parcel/item (in a single push) so every locker code and deadline fits intact."""
+    items = errand.get("items") or []
+    place = errand["place"]["n"]
+    if not items:
+        return []
+    has_parcels = any(isinstance(i.get("parcel"), dict) for i in items)
+    if not has_parcels and (len(items) == 1 or len(f"At {place}: {', '.join(i['text'] for i in items)}") <= 60):
+        return [card_for(errand)]
+    cards = []
+    for item in items[:5]:
+        text = str(item.get("text") or "")
+        list_name = str(item.get("list") or "Parcel pickups")
+        parcel = item.get("parcel") if isinstance(item.get("parcel"), dict) else None
+        if parcel:
+            courier = parcel.get("courier") or "Parcel"
+            code = parcel.get("code")
+            auth = parcel.get("auth_code")
+            cod = parcel.get("cod")
+            deadline = parcel.get("deadline_label") or parcel.get("deadline") or ""
+            who = parcel.get("sender") or parcel.get("item") or ""
+            title_parts = [courier]
+            if code:
+                title_parts.append(f"code {code}")
+            elif auth:
+                title_parts.append(f"auth {auth} (pay first)")
+            if cod:
+                title_parts.append(cod)
+            title = " · ".join(title_parts)[:60]
+            why_parts = [f"At {place}"]
+            if who:
+                why_parts.append(who)
+            if deadline:
+                why_parts.append(f"by {deadline}")
+            if parcel.get("locker") and fold(parcel["locker"]) not in fold(place):
+                why_parts.append(parcel["locker"])
+            why = " · ".join(why_parts)[:120]
+            request = f"Picked up at {place}: check off {text} on {list_name}"[:300]
+            cards.append({"title": title, "why": why, "request": request})
+        else:
+            cards.append({"title": f"At {place}: {text}"[:60],
+                          "why": f"You're at {place}, still on {list_name}"[:120],
+                          "request": f"I got it at {place}: check off {text} on {list_name}"[:300]})
+    return cards
 
 
 def attach(home: Path, args: dict, said: dict, now: float | None = None, get=None, asker=None, reader=None,
@@ -486,9 +565,10 @@ def crossing(home: Path, message, now: float | None = None) -> str | None:
     return "[Redde: they have open errands here: " + "; ".join(parts) + ". Remind them in your answer.]"
 
 
-def visits(home: Path, now: float | None = None, asker=None, send=None) -> int:
+def visits(home: Path, now: float | None = None, asker=None, send=None, multi: bool = False) -> int:
     """Checks presence at each errand's place (Frog P2e). A card goes once a visit is verified and
-    not already handled; `send(card) -> bool`. How many cards went."""
+    not already handled; `send(card) -> bool` (or `send(cards) -> bool` when `multi=True`). How many
+    notifications went."""
     now = time.time() if now is None else now
     pending = errands(home)
     if not pending:
@@ -521,7 +601,8 @@ def visits(home: Path, now: float | None = None, asker=None, send=None) -> int:
             visit.pop("there_since", None)
             visit.pop("there_last", None)
         if float(visit.get("verified_until") or 0) > now and send is not None:
-            if send(card_for(errand)):
+            payload = cards_for(errand) if multi else card_for(errand)
+            if payload and send(payload):
                 visit["carded"] = now
                 visit.pop("verified_until", None)
                 sent += 1
@@ -596,14 +677,15 @@ def look(home: Path, store, now: float | None = None) -> int:
     except Exception:
         log.debug("redde-push: area sample failed", exc_info=True)
 
-    def send(card: dict) -> bool:
+    def send(cards: list[dict]) -> bool:
         from . import trace
-        answer = ideas.offer(store, home, "default", "Redde", [card], level="now", dialed=True, kinds=["errand"])
-        trace.write(home, {"route": "loud" if "sent" in answer else "failed", "code": "errand", "titles": [card["title"]],
-                           "gated": False})
+        cards = cards if isinstance(cards, list) else [cards]
+        answer = ideas.offer(store, home, "default", "Redde", cards, level="now", dialed=True, kinds=["errand"])
+        trace.write(home, {"route": "loud" if "sent" in answer else "failed", "code": "errand",
+                           "titles": [c["title"] for c in cards], "note": answer.get("note") or "", "gated": False})
         return "sent" in answer
 
-    return visits(home, now, send=send)
+    return visits(home, now, send=send, multi=True)
 
 
 def status(home: Path, now: float | None = None) -> dict:

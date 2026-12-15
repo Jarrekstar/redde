@@ -617,10 +617,11 @@ class Routines:
                 log.debug("redde-push: car failed", exc_info=True)
             try:
                 # fork: where they are, area history, errands at a place (places.py).
-                with self.store.rooms_lock("places") as mine:
+                with self.store.rooms_lock("home") as mine:
                     if mine and self.store.devices:
-                        from . import places, rules
+                        from . import parcels, places, rules
                         rules.look(self.stores.root, self.store)   # (senses the home, HA read shared with places)
+                        parcels.sweep(self.stores.root)             # fork: tick off expired parcels before arrival checks
                         places.look(self.stores.root, self.store)
                         from . import household   # fork: home routines offered when due (household.py)
                         household.look(self.stores.root, self.store)
@@ -709,6 +710,21 @@ class Routines:
                     if told and remind.what(job) and remind.told_lately(self.store, key, clock):
                         continue
                     failed = job.get("last_status") == "error"
+                    # fork: model-independent failure-streak alert even on deliver="local" (watchhealth.py).
+                    try:
+                        from . import watchhealth
+                        streak_alert = watchhealth.record(
+                            self.stores.root, home, profile, job, failed,
+                            str(job.get("last_error") or ""), now=clock,
+                        )
+                        if streak_alert:
+                            outgoing.append((profile, core.marked(
+                                core.routine_note(profile, self.stores.name(home, profile),
+                                                  streak_alert["title"], streak_alert["body"], failed=True),
+                                "now",
+                            )))
+                    except Exception:
+                        log.debug("redde-push: watchhealth failed", exc_info=True)
                     # A run that failed where the job keeps its failures to itself: nothing to read.
                     if failed and not failure_told(job):
                         continue

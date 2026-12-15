@@ -989,7 +989,7 @@ def push(device: dict, made: dict, ttl: int = 3600, call: bool = False) -> None:
     else:
         body["collapse"] = collapse_id(device, made)
     try:
-        _request("POST", f"{device['relay']}/v1/devices/{device['id']}/push", body, bearer=device["send"])
+        return _request("POST", f"{device['relay']}/v1/devices/{device['id']}/push", body, bearer=device["send"])
     except urllib.error.HTTPError as error:
         if error.code == 410:
             raise Gone(device["id"]) from error
@@ -1079,16 +1079,32 @@ class Pusher:
         for device, words in sends:
             for attempt in range(1, tries + 1):
                 try:
-                    push(device, words, ttl=ttl(made))
+                    resp = push(device, words, ttl=ttl(made))
                     delivered += 1
+                    try:    # fork: delivery receipt (receipts.py).
+                        from . import receipts
+                        receipts.record_sent(self.store.dir.parent, words, device, ok=True,
+                                             status=(resp or {}).get("apns") if isinstance(resp, dict) else None)
+                    except Exception:
+                        pass
                     break
                 except Gone:
                     self.store.remove(device["id"])
                     log.info("redde-push: %s is no longer registered; forgotten", device.get("name"))
+                    try:    # fork: delivery receipt (receipts.py).
+                        from . import receipts
+                        receipts.record_sent(self.store.dir.parent, words, device, ok=False, error="device gone (410)")
+                    except Exception:
+                        pass
                     break
                 except Exception as error:   # the network, the relay, Apple: try once more, then let it go
                     if attempt == tries:
                         log.warning("redde-push: couldn't notify %s: %s", device.get("name"), error)
+                        try:    # fork: delivery receipt (receipts.py).
+                            from . import receipts
+                            receipts.record_sent(self.store.dir.parent, words, device, ok=False, error=str(error))
+                        except Exception:
+                            pass
                     else:
                         time.sleep(2)
         return delivered

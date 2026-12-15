@@ -306,13 +306,29 @@ def offer(store: core.Store, home: Path, profile: str, name: str, ideas, now: fl
     sent = 0
     for device, words in sends:
         try:
-            core.push(device, words, ttl=TTL)
+            resp = core.push(device, words, ttl=TTL)
             sent += 1
+            try:    # fork: delivery receipt (receipts.py).
+                from . import receipts
+                receipts.record_sent(home, words, device, ok=True,
+                                     status=(resp or {}).get("apns") if isinstance(resp, dict) else None, now=now)
+            except Exception:
+                pass
         except core.Gone:
             store.remove(device["id"])
             log.info("redde-push: %s is no longer registered; forgotten", device.get("name"))
+            try:    # fork: delivery receipt (receipts.py).
+                from . import receipts
+                receipts.record_sent(home, words, device, ok=False, error="device gone (410)", now=now)
+            except Exception:
+                pass
         except Exception as error:   # the network, the relay, Apple: let it go
             log.warning("redde-push: couldn't send ideas to %s: %s", device.get("name"), error)
+            try:    # fork: delivery receipt (receipts.py).
+                from . import receipts
+                receipts.record_sent(home, words, device, ok=False, error=str(error), now=now)
+            except Exception:
+                pass
     if not sent:
         return {"error": "The ideas didn't go through: the relay or Apple didn't take them. Tell them in words "
                          "instead, or try later."}

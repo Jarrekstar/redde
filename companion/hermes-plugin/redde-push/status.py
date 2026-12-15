@@ -72,8 +72,13 @@ def report(home: Path, now: float | None = None) -> dict:
         kept = people.load(home)["people"]
         return {"people": len(kept), "key": sum(1 for p in kept if p.get("key"))}
 
+    def watches_part():
+        from . import watchhealth
+        return {"failing": watchhealth.failing(home, min_streak=1)}
+
     for name, read in (("gate", gate_part), ("home", sources_part), ("location", where_part),
-                       ("rules", rules_part), ("home_routines", household_part), ("people", people_part)):
+                       ("rules", rules_part), ("home_routines", household_part), ("people", people_part),
+                       ("watches", watches_part)):
         out[name] = _safe(read)
     return out
 

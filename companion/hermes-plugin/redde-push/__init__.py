@@ -910,6 +910,10 @@ def _slash(raw_args: str = "") -> str:
         # fork: where they are, by which source, and errands waiting on a place (places.py).
         from . import places
         return places.slash(calls.caller(_home())[1], words[1:])
+    if words[:1] == ["parcels"]:
+        # fork: parcel pickups tracked from courier mail (parcels.py).
+        from . import parcels
+        return parcels.slash(calls.caller(_home())[1], words[1:])
     if words[:1] == ["import-frog"]:
         # fork: the one-off import from Mr. Frog's database (importfrog.py).
         from . import importfrog
@@ -934,6 +938,14 @@ def _slash(raw_args: str = "") -> str:
         # fork: the gate's receipts (trace.py): `why [words]`.
         from . import trace
         return trace.slash(calls.caller(_home())[1], words[1:])
+    if words[:1] == ["receipts"]:
+        # fork: notification delivery receipts (receipts.py): `receipts [words]`.
+        from . import receipts
+        return receipts.slash(calls.caller(_home())[1], words[1:])
+    if words[:1] == ["watch-health"]:
+        # fork: failing watch/job streaks (watchhealth.py).
+        from . import watchhealth
+        return watchhealth.slash(calls.caller(_home())[1], words[1:])
     if words[:1] == ["proactive"]:
         # Agents Bring Up (proactive.py, 1.58.0): `proactive`, `proactive set off|less|normal|more`.
         return proactive.slash(calls.caller(_home())[1], words[1:])
@@ -1025,6 +1037,11 @@ def _slash(raw_args: str = "") -> str:
         sender = {w for w in words[1].split(",") if w}
         notes = [w for w in words[2].split(",") if core.NOTE_ID.match(w)][:64]
         new = store.add_cleared(notes)
+        try:    # fork: mark delivery receipts as confirmed seen/cleared on device (receipts.py).
+            from . import receipts
+            receipts.record_cleared(store.dir.parent, notes, sender)
+        except Exception:
+            pass
         others = [d for d in store.devices if d.get("id") not in sender]
         if new and others:
             threading.Thread(target=pusher.send, args=(others, core.clear_note(new)), name="redde-push-cleared", daemon=True).start()
@@ -1346,6 +1363,11 @@ def register(ctx) -> None:
         # A reply that was only the plan, left for Hermes's stall guard to take up; a scheduled run's
         # plan to say nothing answered [SILENT] (planonly.py, 1.49.0). Last: it sees the model's own answer.
         register_middleware("llm_execution", planonly.PlanOnly().turn)
+        try:    # fork: cap output tokens on cron/watch runs (watchhealth.py).
+            from . import watchhealth
+            register_middleware("llm_request", watchhealth.cap_tokens)
+        except Exception:
+            log.debug("redde-push: llm_request middleware not available", exc_info=True)
     ctx.register_command("redde-push", _slash, description="Used by the Redde app to follow a conversation",
                          args_hint="watch <session> <device> | rooms <device> <room,...>")
     # The same commands as a method on the Dashboard's socket (1.63.0): Hermes 1.0 hands that socket

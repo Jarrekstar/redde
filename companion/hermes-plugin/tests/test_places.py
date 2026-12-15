@@ -224,6 +224,53 @@ class ToolAndLoopTests(Base):
             places.sample_area(self.home, self.now + h * 3600, get=lambda url: {"address": {"town": "Érd"}})
         self.assertEqual(places.towns(self.home, self.now + 5 * 3600)[0]["value"], "Érd")
 
+    def test_routines_loop_lock_does_not_deadlock_places_write(self):
+        """Gap 1: routines.py previously used rooms_lock('places') which collided with places.lock
+        inside places._locked(), self-deadlocking before places.json was ever written."""
+        store = core.Store(self.home)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.now - 10))
+        states = [
+            {"entity_id": "person.zoltan", "state": "not_home", "last_updated": stamp,
+             "attributes": {"latitude": SPAR[0], "longitude": SPAR[1], "gps_accuracy": 15,
+                            "device_trackers": ["device_tracker.zoltan_phone"]}},
+            {"entity_id": "device_tracker.zoltan_phone", "state": "not_home", "last_updated": stamp,
+             "attributes": {"latitude": SPAR[0], "longitude": SPAR[1], "gps_accuracy": 10, "source_type": "gps"}},
+            {"entity_id": "person.kriszti", "state": "home", "last_updated": stamp,
+             "attributes": {"latitude": 47.49, "longitude": 19.04, "gps_accuracy": 10,
+                            "device_trackers": ["device_tracker.kriszti_phone"]}},
+            {"entity_id": "device_tracker.kriszti_phone", "state": "home", "last_updated": stamp,
+             "attributes": {"latitude": 47.49, "longitude": 19.04, "gps_accuracy": 10, "source_type": "gps"}},
+        ]
+        # HASS_URL/HASS_TOKEN in main .env, HASS_PERSON in a profile .env
+        (self.home / "profiles" / "mr-frog").mkdir(parents=True)
+        (self.home / "profiles" / "mr-frog" / ".env").write_text("HASS_PERSON=person.zoltan\n")
+        with store.rooms_lock("home") as mine:
+            self.assertTrue(mine)
+            used = places.ha_read(self.home, now=self.now, fetch=lambda: states)
+        self.assertEqual(used, 2)
+        self.assertTrue((self.home / "redde-push" / "places.json").is_file())
+        me = places.where(self.home, self.now)
+        self.assertTrue(me["known"])
+        self.assertEqual(me["provider"], "ha:device_tracker.zoltan_phone")
+        self.assertNotIn("ha:device_tracker.kriszti_phone", me["providers"])
+        self.assertNotIn("ha:person.kriszti", me["providers"])
+
+    def test_unset_hass_person_with_two_people_surfaces_problem_and_never_uses_other(self):
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.now - 10))
+        states = [
+            {"entity_id": "person.zoltan", "state": "not_home", "last_updated": stamp,
+             "attributes": {"latitude": SPAR[0], "longitude": SPAR[1], "gps_accuracy": 15,
+                            "device_trackers": ["device_tracker.z"]}},
+            {"entity_id": "person.kriszti", "state": "home", "last_updated": stamp,
+             "attributes": {"latitude": 47.49, "longitude": 19.04, "gps_accuracy": 10,
+                            "device_trackers": ["device_tracker.k"]}},
+        ]
+        self.assertEqual(places.ha_read(self.home, now=self.now, fetch=lambda: states), 0)
+        me = places.where(self.home, self.now)
+        self.assertFalse(me["known"])
+        self.assertIn("HASS_PERSON", me["note"])
+        self.assertIn("person.zoltan", me["note"])
+
 
 if __name__ == "__main__":
     unittest.main()

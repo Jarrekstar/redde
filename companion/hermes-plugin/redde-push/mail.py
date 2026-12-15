@@ -1109,6 +1109,35 @@ class Imap:
         self._ok(typ, data, "search")
         return [int(x) for x in (data[0] or b"").split()] if data else []
 
+    def search_uids(self, query: str) -> list[int]:
+        """fork: UTF-8 safe IMAP search (Hungarian accented queries like 'átvételi')."""
+        key = "X-GM-RAW" if self.gmail else "TEXT"
+        if query.isascii():
+            return self.uids(f"{key} {_q(query)}")
+        caps = {str(c).upper() for c in getattr(self.conn, "capabilities", ())}
+        if "UTF8=ACCEPT" in caps and not getattr(self.conn, "utf8_enabled", False) and hasattr(self.conn, "enable"):
+            try:
+                self.conn.enable("UTF8=ACCEPT")
+            except Exception:
+                pass
+        if getattr(self.conn, "utf8_enabled", False):
+            return self.uids(f"{key} {_q(query)}")
+        raw = query.encode("utf-8")
+        try:
+            self.conn.literal = raw
+            typ, data = self.conn.uid("SEARCH", "CHARSET", "UTF-8", key)
+            self._ok(typ, data, "search")
+            return [int(x) for x in (data[0] or b"").split()] if data else []
+        except (imaplib.IMAP4.error, UnicodeEncodeError, MailError):
+            # Fallback for servers that reject CHARSET UTF-8 with X-GM-RAW or non-standard search.
+            folded = unicodedata.normalize("NFKD", query).encode("ascii", "ignore").decode()
+            if folded.strip():
+                return self.uids(f"{key} {_q(folded)}")
+            raise
+        finally:
+            if hasattr(self.conn, "literal"):
+                self.conn.literal = None
+
     def headers(self, uids: list[int]) -> list[dict]:
         """Sender, subject, date, flags, list headers and the first lines of each: no whole bodies."""
         if not uids:
@@ -1464,6 +1493,12 @@ class Inbox:
             followthrough.after_sync(self, account, new, texts, now)
         except Exception:
             log.debug("redde-push: follow-through failed", exc_info=True)
+        try:
+            # fork: parcel pickup notices → place-pinned errands (parcels.py).
+            from . import parcels
+            parcels.after_sync(self, account, new, texts, now)
+        except Exception:
+            log.debug("redde-push: parcels failed", exc_info=True)
         return new
 
     def _sync_imap(self, account: Account, box: Imap, kept: dict) -> list[dict]:
@@ -2142,8 +2177,7 @@ class Inbox:
             with self._imap(account) as box:
                 folder = box.folders().get("archive") if box.gmail else None
                 box.select(folder or "INBOX", readonly=True)
-                criteria = f"X-GM-RAW {_q(query)}" if box.gmail else f"TEXT {_q(query)}"
-                uids = box.uids(criteria)[-20:]
+                uids = box.search_uids(query)[-20:]   # fork: UTF-8 safe search
                 for meta in box.headers(uids):
                     meta.update({"id": f"{account.id}:{folder or 'INBOX'}:{meta['uid']}", "thread": f"{account.id}:t:{meta['uid']}"})
                     rows.append(self.row(meta))
@@ -2916,10 +2950,32 @@ def _until(text) -> int:
         raise MailError("bad_args", "'until' is an ISO time, e.g. 2026-11-04T09:00-05:00.")
 
 
+def _ids_arg(args: dict) -> list[str]:
+    """fork: accept list of ids, a single id string, JSON-encoded list, or singular `id`."""
+    raw = args.get("ids")
+    if raw is None or raw == "":
+        raw = args.get("id")
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, list):
+                    return [str(i).strip() for i in parsed if str(i).strip()]
+            except ValueError:
+                pass
+        return [text]
+    if isinstance(raw, (list, tuple)):
+        return [str(i).strip() for i in raw if str(i).strip()]
+    return []
+
+
 def handle(inbox: Inbox, args: dict) -> str:
     args = args if isinstance(args, dict) else {}
     action = str(args.get("action") or "status")
-    ids = [str(i) for i in args.get("ids") or [] if str(i)]
+    ids = _ids_arg(args)   # fork: handles list, single string, JSON list, or singular `id`
     try:
         if action == "status":
             said = inbox.status()

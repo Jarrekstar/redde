@@ -65,6 +65,14 @@ def health(home: Path, now: float) -> list[str]:
             problems.append(f"home routines can't read {len(failing)} device(s)")
     except Exception:
         pass
+    try:
+        from . import watchhealth
+        streaks = watchhealth.failing(home)
+        if streaks:
+            names = ", ".join(f"{s['name']} ({s['streak']}x)" for s in streaks[:3])
+            problems.append(f"watches failing: {names}")
+    except Exception:
+        pass
     opened = sum(1 for r in trace.read(home, gate._day_start(now)) if r.get("code") == "fail_open")
     if opened:
         problems.append(f"the gate failed open {opened} time(s)")
