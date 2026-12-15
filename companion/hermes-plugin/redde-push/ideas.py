@@ -270,11 +270,12 @@ def cleaned(ideas) -> list[dict]:
 
 
 def offer(store: core.Store, home: Path, profile: str, name: str, ideas, now: float | None = None, level: str = "",
-          dialed: bool = False, kinds: list[str] | None = None) -> dict:
+          dialed: bool = False, kinds: list[str] | None = None, quiet: bool = False) -> dict:
     """Sends the ideas to every paired phone; what the tool answers. `level` (`core.LEVELS`): how
     loud they ask to be, for Redde's own cards (a security notice's "now"). `dialed`: Redde's own
     cards, already through Agents Bring Up (`proactive.card_allowed`); an agent's own ideas go
-    through it here."""
+    through it here. `quiet` (fork): into the deck with no sound or banner (`z` "drawer"), for cards
+    that go with a notification of their own (the arrival notice's check-off cards, places.arrive)."""
     now = time.time() if now is None else now
     dial = proactive.level(home)
     if not dialed:
@@ -296,6 +297,10 @@ def offer(store: core.Store, home: Path, profile: str, name: str, ideas, now: fl
         return {"error": "No iPhone is paired with Redde's notifications here, so the ideas can't reach them. Tell "
                          "them in words instead."}
     made = core.marked(core.ideas_note(profile, name, kept, uuid.uuid4().hex[:16]), level)
+    if quiet:
+        # fork: `l` "now" kept, so the phone never holds it for a summary (which would ring later);
+        # `z` "drawer" makes it quiet whatever its level (EchoPush/NotificationService.swift).
+        made["z"] = "drawer"
     if made.get("l") != "now":
         quiet_if_ignored(home, profile, made, proactive.ignored_before_quiet(dial, IGNORED))   # (left alone set after set: quietly, 1.36.0)
     # fork: the gate (gate.py): over today's budget or a repeat, quiet to the deck; fails open.

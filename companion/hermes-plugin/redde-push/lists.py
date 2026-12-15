@@ -402,6 +402,14 @@ def change(home: Path, args: dict, by: str = "default", now: float | None = None
     said = _change(home, args, by, now, touched)
     for kept in touched:
         _posters_later(home, kept)
+    if isinstance(args, dict) and args.get("action") == "check" and isinstance(said, dict) and "error" not in said:
+        # fork: a parcel ticked off ("I collected the Alza one") is collected (parcels.py), so a
+        # reminder mail doesn't put it back on the arrival notice; the others stay.
+        try:
+            from . import parcels
+            parcels.collected_from_list(home, now)
+        except Exception:
+            pass
     return said
 
 
