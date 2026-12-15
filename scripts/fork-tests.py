@@ -74,6 +74,18 @@ def main() -> int:
     if new:
         print("NEW FAILURES:\n  " + "\n  ".join(new))
         return 1
+    try:   # `/redde-push parcels test`: every parcel mail layout against its test mails (also asserted in test_parcel_layouts)
+        sys.path.insert(0, str(TESTS.parent))
+        import importlib
+        layouts = importlib.import_module("redde-push.parcellayouts")
+        said = layouts.selftest()
+        print(f"parcel layouts: {said['lines'][-1]}")
+        if said["failed"]:
+            print("PARCEL LAYOUT FAILURES:\n  " + "\n  ".join(said["failed"]))
+            return 1
+    except Exception as error:
+        print(f"parcel layouts: couldn't run ({error})")
+        return 1
     print(f"fork-tests: ok ({result.testsRun} run, {len(failed)} known upstream failures)")
     return 0
 

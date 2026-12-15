@@ -1,0 +1,1459 @@
+{
+ "version": 1,
+ "about": "Parcel mail layouts. Your own changes go in <home>/redde-push/parcel_layouts.json (same shape; a descriptor there replaces the one with the same id). See parcellayouts.py.",
+ "common": {
+  "date_formats": {
+   "iso": "(?P<y>20\\d{2})-(?P<m>\\d{1,2})-(?P<d>\\d{1,2})(?:[ T]+(?P<H>\\d{1,2}):(?P<M>\\d{2}))?",
+   "hu": "(?P<y>20\\d{2})\\.\\s*(?P<m>\\d{1,2})\\.\\s*(?P<d>\\d{1,2})\\.?(?:\\s+(?P<H>\\d{1,2}):(?P<M>\\d{2}))?",
+   "md": "^(?:[^\\W\\d_]+\\.?,?\\s+)?(?P<m>\\d{1,2})\\.\\s*(?P<d>\\d{1,2})\\.?(?:\\s+(?P<H>\\d{1,2}):(?P<M>\\d{2}))?"
+  },
+  "never_code_labels": [
+   "pin-?\\s*kod",
+   "pin code",
+   "doorstep"
+  ],
+  "drift_words": [
+   "nyitokod",
+   "atveteli kod",
+   "hatarid",
+   "atveheto",
+   "csomagautomata",
+   "atveteli pont",
+   "csomagpont",
+   "pickup code",
+   "opening code",
+   "collect by",
+   "locker"
+  ],
+  "fields": {
+   "coords": {
+    "strategy": "first_of",
+    "options": [
+     {
+      "strategy": "regex",
+      "pattern": "[?&](?:q|ll|destination|query)=(?P<lat>-?\\d{1,2}\\.\\d{3,8})(?:,|%2C)\\s*(?P<lon>-?\\d{1,3}\\.\\d{3,8})"
+     },
+     {
+      "strategy": "regex",
+      "pattern": "@(?P<lat>-?\\d{1,2}\\.\\d{3,8}),(?P<lon>-?\\d{1,3}\\.\\d{3,8})\\b"
+     }
+    ],
+    "constraint": {
+     "type": "coords"
+    }
+   }
+  }
+ },
+ "descriptors": [
+  {
+   "id": "alza-box",
+   "courier": "AlzaBox",
+   "mail_type": "ready at AlzaBox / collected",
+   "about": "Alza order in an AlzaBox. The real mail puts all labels first, then all values (label_block).",
+   "match": {
+    "senders": [
+     "alza.hu",
+     "alza.cz",
+     "alza.sk",
+     "alza.de",
+     "alza.at"
+    ],
+    "subjects": [
+     "vedd at",
+     "alzabox",
+     "megerkezett",
+     "atvetted",
+     "megrendeles",
+     "atveheto"
+    ]
+   },
+   "kinds": [
+    {
+     "kind": "collected",
+     "any": [
+      "sikeresen atvetted",
+      "koszonjuk, hogy atvetted",
+      "atvetel megtortent"
+     ]
+    },
+    {
+     "kind": "ready",
+     "any": [
+      "alzaboxba",
+      "vedd at a megrendelesed",
+      "kod az atvetelhez",
+      "nyitokod\\s*:",
+      "megerkezett"
+     ]
+    }
+   ],
+   "required": {
+    "ready": [
+     "code",
+     "locker",
+     "deadline"
+    ]
+   },
+   "drift_words": [
+    "alzabox",
+    "atvetel",
+    "kod",
+    "hatarid",
+    "megerkezett"
+   ],
+   "defaults": {
+    "sender": "Alza"
+   },
+   "fields": {
+    "item": {
+     "strategy": "regex",
+     "pattern": "^[ \\t]*(?P<value>[^\\n]{3,80}?)[ \\t]*\\n[ \\t]*\\d+x[ \\t]*$",
+     "all": true,
+     "join": ", ",
+     "exclude": [
+      "^Sz[áa]ll[íi]t[áa]s\\b"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 80
+     }
+    },
+    "locker": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "regex",
+       "pattern": "a\\(z\\)\\s+(?P<value>[^\\n]+?)\\s+AlzaBoxba"
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Csomagautomata",
+        "AlzaBox",
+        "Átvételi hely"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 90
+     }
+    },
+    "address": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "regex",
+       "pattern": "melynek\\s+c[íi]me:\\s*(?P<value>[^\\n(]+?)\\.?\\s*(?:\\(|$)"
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Cím",
+        "Címe"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 120,
+      "pattern": "\\d"
+     },
+     "clean": [
+      "hu_address"
+     ]
+    },
+    "code": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "label_block",
+       "labels": [
+        "Kód az átvételhez",
+        "Nyitókód"
+       ]
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Nyitókód",
+        "Átvételi kód",
+        "Kód az átvételhez"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "code",
+      "min": 4,
+      "max": 12,
+      "charset": "digits"
+     }
+    },
+    "cod": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "label_block",
+       "labels": [
+        "A fizetendő összeg",
+        "Fizetendő összeg"
+       ]
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Fizetendő összeg",
+        "A fizetendő összeg",
+        "Utánvét"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "money",
+      "currency": "Ft",
+      "paid": [
+       "kifizetve",
+       "\\bfizetve\\b",
+       "\\bpaid\\b",
+       "rendezve"
+      ]
+     }
+    },
+    "deadline": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "label_block",
+       "labels": [
+        "Az átvétel határideje",
+        "Átvételi határidő"
+       ]
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Átvételi határidő",
+        "Az átvétel határideje",
+        "Átvehető"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "date",
+      "formats": [
+       "iso",
+       "hu",
+       "md"
+      ],
+      "max_days_ahead": 60
+     }
+    },
+    "parcel_id": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "regex",
+       "pattern": "^\\s*Megrendel[ée]s\\s+(?P<value>\\d{6,14})\\s*$"
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Rendelésszám",
+        "Megrendelés"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "id",
+      "min": 5,
+      "max": 32
+     }
+    }
+   }
+  },
+  {
+   "id": "foxpost-arrival",
+   "courier": "FOXPOST",
+   "mail_type": "arrived at a locker (A-BOX, Z-BOX), Z-BOX pay-first, collected",
+   "match": {
+    "senders": [
+     "foxpost.hu"
+    ],
+    "subjects": [
+     "megerkezett",
+     "nyitokod",
+     "atveheto",
+     "atvetted",
+     "atvetel"
+    ]
+   },
+   "display": [
+    {
+     "name": "FOXPOST Z-BOX",
+     "any": [
+      "z-box"
+     ]
+    }
+   ],
+   "kinds": [
+    {
+     "kind": "collected",
+     "any": [
+      "sikeresen atvetted",
+      "atvetel megtortent",
+      "koszonjuk, hogy atvetted"
+     ]
+    },
+    {
+     "kind": "ready",
+     "any": [
+      "(?:nyitokod|atveteli kod)\\w{0,4}\\s*:[\\s*]*\\w"
+     ]
+    },
+    {
+     "kind": "ready_unpaid",
+     "any": [
+      "hitelesitesi kod",
+      "hitelesito kod",
+      "fizetesi link"
+     ]
+    },
+    {
+     "kind": "ready",
+     "any": [
+      "megerkezett",
+      "atveheto"
+     ]
+    }
+   ],
+   "required": {
+    "ready": [
+     "code",
+     "locker",
+     "deadline"
+    ],
+    "ready_unpaid": [
+     "auth_code",
+     "locker",
+     "deadline"
+    ]
+   },
+   "drift_words": [
+    "nyitokod",
+    "csomagautomata",
+    "atvetel",
+    "hatarid",
+    "atveheto",
+    "megerkezett"
+   ],
+   "fields": {
+    "sender": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "regex",
+       "pattern": "hogy\\s+(?P<value>[^\\n]+?)\\s+[áa]ltal\\s+feladott"
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Feladó",
+        "Webshop",
+        "Sender"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 60
+     }
+    },
+    "locker": {
+     "strategy": "same_line",
+     "labels": [
+      "Csomagautomata megnevezése",
+      "Csomagautomata",
+      "Átvételi pont",
+      "Automata neve"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 90
+     }
+    },
+    "address": {
+     "strategy": "same_line",
+     "labels": [
+      "Csomagautomata pontos címe",
+      "Automata címe",
+      "Cím"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 120,
+      "pattern": "\\d"
+     },
+     "clean": [
+      "hu_address"
+     ]
+    },
+    "note": {
+     "strategy": "same_line",
+     "labels": [
+      "Megközelítés"
+     ],
+     "multiline": true,
+     "sentences": 1,
+     "drop": [
+      "\\bHU\\d+\\s+sz[áa]m[úűu]\\s+"
+     ],
+     "clean": [
+      "capitalize"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 160
+     }
+    },
+    "code": {
+     "strategy": "same_line",
+     "labels": [
+      "Nyitókód",
+      "Átvételi kód",
+      "Opening code",
+      "Pickup code"
+     ],
+     "constraint": {
+      "type": "code",
+      "min": 4,
+      "max": 12,
+      "charset": "alnum"
+     }
+    },
+    "auth_code": {
+     "strategy": "same_line",
+     "labels": [
+      "Hitelesítési kód",
+      "Hitelesítő kód",
+      "Authentication code"
+     ],
+     "gap": 60,
+     "constraint": {
+      "type": "code",
+      "min": 4,
+      "max": 12,
+      "charset": "alnum"
+     }
+    },
+    "cod": {
+     "strategy": "same_line",
+     "labels": [
+      "Utánvételi összeg",
+      "Utánvét",
+      "Fizetendő összeg",
+      "Cash on delivery"
+     ],
+     "constraint": {
+      "type": "money",
+      "currency": "Ft",
+      "paid": [
+       "kifizetve",
+       "\\bfizetve\\b",
+       "\\bpaid\\b",
+       "rendezve"
+      ]
+     }
+    },
+    "deadline": {
+     "strategy": "same_line",
+     "labels": [
+      "Csomagátvétel határideje",
+      "Átvételi határidő",
+      "Átvétel határideje",
+      "Átvehető",
+      "Határidő",
+      "Pickup deadline"
+     ],
+     "constraint": {
+      "type": "date",
+      "formats": [
+       "iso",
+       "hu",
+       "md"
+      ],
+      "max_days_ahead": 60
+     }
+    },
+    "parcel_id": {
+     "strategy": "same_line",
+     "labels": [
+      "FOXPOST azonosítószáma",
+      "FOXPOST azonosító",
+      "Csomagszám",
+      "Csomagazonosító"
+     ],
+     "constraint": {
+      "type": "id",
+      "min": 5,
+      "max": 32
+     }
+    },
+    "other_ids": {
+     "strategy": "same_line",
+     "labels": [
+      "Packeta azonosítószáma",
+      "azonosítószáma",
+      "Rendelésszám",
+      "Csomagszám"
+     ],
+     "all": true,
+     "constraint": {
+      "type": "id",
+      "min": 5,
+      "max": 32
+     }
+    }
+   }
+  },
+  {
+   "id": "foxpost-prenotice",
+   "courier": "FOXPOST",
+   "mail_type": "pre-notice: not yet handed to FOXPOST",
+   "match": {
+    "senders": [
+     "foxpost.hu"
+    ],
+    "subjects": [
+     "eloertesit",
+     "meg nem adt",
+     "hamarosan"
+    ]
+   },
+   "kinds": [
+    {
+     "kind": "waiting",
+     "any": [
+      "meg nem adt",
+      "eloertesit",
+      "hamarosan"
+     ]
+    }
+   ],
+   "fields": {
+    "sender": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "regex",
+       "pattern": "hogy\\s+(?P<value>[^\\n]+?)\\s+[áa]ltal\\s+feladott"
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Feladó",
+        "Webshop",
+        "Sender"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 60
+     }
+    },
+    "locker": {
+     "strategy": "same_line",
+     "labels": [
+      "Csomagautomata megnevezése",
+      "Csomagautomata",
+      "Átvételi pont",
+      "Automata neve"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 90
+     }
+    },
+    "address": {
+     "strategy": "same_line",
+     "labels": [
+      "Csomagautomata pontos címe",
+      "Automata címe",
+      "Cím"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 120,
+      "pattern": "\\d"
+     },
+     "clean": [
+      "hu_address"
+     ]
+    },
+    "parcel_id": {
+     "strategy": "same_line",
+     "labels": [
+      "FOXPOST azonosítószáma",
+      "FOXPOST azonosító",
+      "Csomagszám",
+      "Csomagazonosító"
+     ],
+     "constraint": {
+      "type": "id",
+      "min": 5,
+      "max": 32
+     }
+    },
+    "other_ids": {
+     "strategy": "same_line",
+     "labels": [
+      "Packeta azonosítószáma",
+      "azonosítószáma",
+      "Rendelésszám",
+      "Csomagszám"
+     ],
+     "all": true,
+     "constraint": {
+      "type": "id",
+      "min": 5,
+      "max": 32
+     }
+    }
+   }
+  },
+  {
+   "id": "gls-deliverypoint",
+   "courier": "GLS",
+   "mail_type": "parcel to a GLS DeliveryPoint (locker / shop): planned or ready",
+   "about": "Only the planned-delivery layout has been seen for real; the ready layout's labels are a guess.",
+   "match": {
+    "senders": [
+     "gls-hungary.com",
+     "gls-hungary.hu",
+     "gls-group.eu",
+     "gls-group.com",
+     "gls-group.net"
+    ],
+    "subjects": [
+     "atadopont",
+     "deliverypoint",
+     "csomag",
+     "parcel"
+    ]
+   },
+   "kinds": [
+    {
+     "kind": "collected",
+     "any": [
+      "sikeresen atvette",
+      "atvetel megtortent",
+      "has been (?:collected|picked up)"
+     ]
+    },
+    {
+     "kind": "ready",
+     "any": [
+      "(?:nyitokod|atveteli kod)\\w{0,4}\\s*:",
+      "atveheto",
+      "megerkezett"
+     ],
+     "none": [
+      "tervezett kezbesites",
+      "kezbesites varhato"
+     ]
+    },
+    {
+     "kind": "waiting",
+     "any": [
+      "tervezett kezbesites",
+      "kezbesites varhato",
+      "delivery planned",
+      "uton van",
+      "erkezik"
+     ]
+    }
+   ],
+   "required": {
+    "ready": [
+     "code",
+     "locker",
+     "deadline"
+    ]
+   },
+   "fields": {
+    "sender": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "next_nonblank",
+       "labels": [
+        "Feladó",
+        "Sender"
+       ]
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Feladó",
+        "Sender"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 60
+     }
+    },
+    "parcel_id": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "next_nonblank",
+       "labels": [
+        "Csomagszám",
+        "Parcel number"
+       ]
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Csomagszám",
+        "Parcel number"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "id",
+      "min": 5,
+      "max": 32
+     }
+    },
+    "locker": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "next_nonblank",
+       "labels": [
+        "GLS Átadópont",
+        "GLS DeliveryPoint",
+        "Átvételi pont"
+       ]
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "GLS Átadópont",
+        "Csomagautomata",
+        "Átvételi pont"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 90
+     }
+    },
+    "address": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "next_nonblank",
+       "labels": [
+        "GLS Átadópont",
+        "GLS DeliveryPoint",
+        "Átvételi pont"
+       ],
+       "skip": 1
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Cím",
+        "Address"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 120,
+      "pattern": "^\\d{4}\\b"
+     },
+     "clean": [
+      "hu_address"
+     ]
+    },
+    "cod": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "next_nonblank",
+       "labels": [
+        "Utánvét összege",
+        "Utánvét"
+       ]
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Utánvét összege",
+        "Utánvét",
+        "COD amount"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "money",
+      "currency": "Ft",
+      "paid": [
+       "kifizetve",
+       "\\bfizetve\\b",
+       "\\bpaid\\b",
+       "rendezve"
+      ]
+     }
+    },
+    "planned": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "next_nonblank",
+       "labels": [
+        "Tervezett kézbesítés",
+        "Planned delivery"
+       ]
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Tervezett kézbesítés",
+        "Planned delivery"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "date",
+      "formats": [
+       "iso",
+       "hu",
+       "md"
+      ],
+      "date_only": true
+     }
+    },
+    "code": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Nyitókód",
+        "Átvételi kód",
+        "Opening code"
+       ]
+      },
+      {
+       "strategy": "next_nonblank",
+       "labels": [
+        "Nyitókód",
+        "Átvételi kód"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "code",
+      "min": 4,
+      "max": 12,
+      "charset": "alnum"
+     }
+    },
+    "deadline": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Átvételi határidő",
+        "Átvehető",
+        "Pickup deadline"
+       ]
+      },
+      {
+       "strategy": "next_nonblank",
+       "labels": [
+        "Átvételi határidő",
+        "Átvehető"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "date",
+      "formats": [
+       "iso",
+       "hu",
+       "md"
+      ],
+      "max_days_ahead": 60
+     }
+    }
+   }
+  },
+  {
+   "id": "gls-home-delivery",
+   "courier": "GLS",
+   "mail_type": "delivery to the door today (doorstep PIN for the driver)",
+   "about": "The PIN here is for the driver at the door; it is never a locker code and makes no reminder.",
+   "match": {
+    "senders": [
+     "gls-hungary.com",
+     "gls-hungary.hu",
+     "gls-group.eu",
+     "gls-group.com",
+     "gls-group.net"
+    ],
+    "subjects": [
+     "ma kezbesit",
+     "today",
+     "kezbesites ma"
+    ],
+    "body": [
+     "pin-?\\s*kod",
+     "pin code",
+     "futar"
+    ]
+   },
+   "kinds": [
+    {
+     "kind": "home_delivery",
+     "any": [
+      "."
+     ]
+    }
+   ],
+   "fields": {
+    "sender": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "next_nonblank",
+       "labels": [
+        "Feladó"
+       ]
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Feladó"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 60
+     }
+    },
+    "parcel_id": {
+     "strategy": "first_of",
+     "options": [
+      {
+       "strategy": "next_nonblank",
+       "labels": [
+        "Csomagszám"
+       ]
+      },
+      {
+       "strategy": "same_line",
+       "labels": [
+        "Csomagszám"
+       ]
+      }
+     ],
+     "constraint": {
+      "type": "id",
+      "min": 5,
+      "max": 32
+     }
+    }
+   }
+  },
+  {
+   "id": "packeta",
+   "courier": "Packeta",
+   "mail_type": "ready at a pickup point / on its way / collected",
+   "about": "No real mail seen yet: labels are a best guess, checked only against an invented fixture.",
+   "match": {
+    "senders": [
+     "packeta.hu",
+     "packeta.com",
+     "zasilkovna.cz"
+    ],
+    "subjects": [
+     "csomag",
+     "parcel",
+     "z-box",
+     "z-point"
+    ]
+   },
+   "kinds": [
+    {
+     "kind": "collected",
+     "any": [
+      "sikeresen atvetted",
+      "atvetel megtortent",
+      "has been (?:collected|picked up)"
+     ]
+    },
+    {
+     "kind": "ready",
+     "any": [
+      "(?:nyitokod|atveteli kod|pickup code)\\w{0,4}\\s*:",
+      "atveheto",
+      "ready for (?:pickup|collection)"
+     ]
+    },
+    {
+     "kind": "waiting",
+     "any": [
+      "uton van",
+      "feladtak",
+      "on its way",
+      "kezbesites varhato",
+      "tervezett kezbesites"
+     ]
+    }
+   ],
+   "required": {
+    "ready": [
+     "code",
+     "locker",
+     "deadline"
+    ]
+   },
+   "fields": {
+    "sender": {
+     "strategy": "same_line",
+     "labels": [
+      "Feladó",
+      "Webshop",
+      "Sender",
+      "Eshop"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 60
+     }
+    },
+    "locker": {
+     "strategy": "same_line",
+     "labels": [
+      "Átvételi hely",
+      "Z-BOX",
+      "Pickup point"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 90
+     }
+    },
+    "address": {
+     "strategy": "same_line",
+     "labels": [
+      "Cím",
+      "Address"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 120,
+      "pattern": "\\d"
+     },
+     "clean": [
+      "hu_address"
+     ]
+    },
+    "code": {
+     "strategy": "same_line",
+     "labels": [
+      "Nyitókód",
+      "Átvételi kód",
+      "Pickup code"
+     ],
+     "constraint": {
+      "type": "code",
+      "min": 4,
+      "max": 12,
+      "charset": "alnum"
+     }
+    },
+    "cod": {
+     "strategy": "same_line",
+     "labels": [
+      "Utánvét",
+      "Fizetendő",
+      "Cash on delivery",
+      "Amount to pay"
+     ],
+     "constraint": {
+      "type": "money",
+      "currency": "Ft",
+      "paid": [
+       "kifizetve",
+       "\\bfizetve\\b",
+       "\\bpaid\\b",
+       "rendezve"
+      ]
+     }
+    },
+    "deadline": {
+     "strategy": "same_line",
+     "labels": [
+      "Átvehető eddig",
+      "Átvételi határidő",
+      "Pick up by",
+      "Stored until"
+     ],
+     "constraint": {
+      "type": "date",
+      "formats": [
+       "iso",
+       "hu",
+       "md"
+      ],
+      "max_days_ahead": 60
+     }
+    },
+    "parcel_id": {
+     "strategy": "same_line",
+     "labels": [
+      "Csomagszám",
+      "Csomagazonosító",
+      "Packet number",
+      "Parcel number"
+     ],
+     "constraint": {
+      "type": "id",
+      "min": 5,
+      "max": 32
+     }
+    }
+   }
+  },
+  {
+   "id": "dpd",
+   "courier": "DPD",
+   "mail_type": "ready at a pickup point / on its way / collected",
+   "about": "No real mail seen yet: labels are a best guess, checked only against an invented fixture.",
+   "match": {
+    "senders": [
+     "dpd.hu",
+     "dpd.com",
+     "dpdgroup.com"
+    ],
+    "subjects": [
+     "csomag",
+     "parcel",
+     "pickup"
+    ]
+   },
+   "kinds": [
+    {
+     "kind": "collected",
+     "any": [
+      "sikeresen atvetted",
+      "atvetel megtortent",
+      "has been (?:collected|picked up)"
+     ]
+    },
+    {
+     "kind": "ready",
+     "any": [
+      "(?:nyitokod|atveteli kod|pickup code)\\w{0,4}\\s*:",
+      "atveheto",
+      "ready for (?:pickup|collection)"
+     ]
+    },
+    {
+     "kind": "waiting",
+     "any": [
+      "uton van",
+      "feladtak",
+      "on its way",
+      "kezbesites varhato",
+      "tervezett kezbesites"
+     ]
+    }
+   ],
+   "required": {
+    "ready": [
+     "code",
+     "locker",
+     "deadline"
+    ]
+   },
+   "fields": {
+    "sender": {
+     "strategy": "same_line",
+     "labels": [
+      "Feladó",
+      "Webshop",
+      "Sender",
+      "Eshop"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 60
+     }
+    },
+    "locker": {
+     "strategy": "same_line",
+     "labels": [
+      "Pickup pont",
+      "DPD Pickup",
+      "Csomagautomata",
+      "Pickup point"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 90
+     }
+    },
+    "address": {
+     "strategy": "same_line",
+     "labels": [
+      "Cím",
+      "Address"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 120,
+      "pattern": "\\d"
+     },
+     "clean": [
+      "hu_address"
+     ]
+    },
+    "code": {
+     "strategy": "same_line",
+     "labels": [
+      "Nyitókód",
+      "Átvételi kód",
+      "Pickup code",
+      "PIN kód a csomagautomatához"
+     ],
+     "constraint": {
+      "type": "code",
+      "min": 4,
+      "max": 12,
+      "charset": "alnum"
+     }
+    },
+    "cod": {
+     "strategy": "same_line",
+     "labels": [
+      "Utánvét",
+      "Fizetendő",
+      "Cash on delivery",
+      "Amount to pay"
+     ],
+     "constraint": {
+      "type": "money",
+      "currency": "Ft",
+      "paid": [
+       "kifizetve",
+       "\\bfizetve\\b",
+       "\\bpaid\\b",
+       "rendezve"
+      ]
+     }
+    },
+    "deadline": {
+     "strategy": "same_line",
+     "labels": [
+      "Átvételi határidő",
+      "Átvehető",
+      "Pick up by"
+     ],
+     "constraint": {
+      "type": "date",
+      "formats": [
+       "iso",
+       "hu",
+       "md"
+      ],
+      "max_days_ahead": 60
+     }
+    },
+    "parcel_id": {
+     "strategy": "same_line",
+     "labels": [
+      "Csomagszám",
+      "Csomagazonosító",
+      "Packet number",
+      "Parcel number"
+     ],
+     "constraint": {
+      "type": "id",
+      "min": 5,
+      "max": 32
+     }
+    }
+   }
+  },
+  {
+   "id": "mpl",
+   "courier": "MPL",
+   "mail_type": "ready at a pickup point / on its way / collected",
+   "about": "No real mail seen yet: labels are a best guess, checked only against an invented fixture.",
+   "match": {
+    "senders": [
+     "posta.hu",
+     "mpl.hu"
+    ],
+    "subjects": [
+     "kuldemeny",
+     "csomag",
+     "postapont",
+     "automata"
+    ]
+   },
+   "kinds": [
+    {
+     "kind": "collected",
+     "any": [
+      "sikeresen atvetted",
+      "atvetel megtortent",
+      "has been (?:collected|picked up)"
+     ]
+    },
+    {
+     "kind": "ready",
+     "any": [
+      "(?:nyitokod|atveteli kod|pickup code)\\w{0,4}\\s*:",
+      "atveheto",
+      "ready for (?:pickup|collection)"
+     ]
+    },
+    {
+     "kind": "waiting",
+     "any": [
+      "uton van",
+      "feladtak",
+      "on its way",
+      "kezbesites varhato",
+      "tervezett kezbesites"
+     ]
+    }
+   ],
+   "required": {
+    "ready": [
+     "code",
+     "locker",
+     "deadline"
+    ]
+   },
+   "fields": {
+    "sender": {
+     "strategy": "same_line",
+     "labels": [
+      "Feladó",
+      "Webshop",
+      "Sender",
+      "Eshop"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 60
+     }
+    },
+    "locker": {
+     "strategy": "same_line",
+     "labels": [
+      "Csomagautomata",
+      "PostaPont",
+      "Átvételi hely"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 90
+     }
+    },
+    "address": {
+     "strategy": "same_line",
+     "labels": [
+      "Cím",
+      "Address"
+     ],
+     "constraint": {
+      "type": "text",
+      "max": 120,
+      "pattern": "\\d"
+     },
+     "clean": [
+      "hu_address"
+     ]
+    },
+    "code": {
+     "strategy": "same_line",
+     "labels": [
+      "Nyitókód",
+      "Átvételi kód"
+     ],
+     "constraint": {
+      "type": "code",
+      "min": 4,
+      "max": 12,
+      "charset": "alnum"
+     }
+    },
+    "cod": {
+     "strategy": "same_line",
+     "labels": [
+      "Utánvét",
+      "Fizetendő",
+      "Cash on delivery",
+      "Amount to pay"
+     ],
+     "constraint": {
+      "type": "money",
+      "currency": "Ft",
+      "paid": [
+       "kifizetve",
+       "\\bfizetve\\b",
+       "\\bpaid\\b",
+       "rendezve"
+      ]
+     }
+    },
+    "deadline": {
+     "strategy": "same_line",
+     "labels": [
+      "Átvételi határidő",
+      "Átvehető",
+      "Őrzési idő vége"
+     ],
+     "constraint": {
+      "type": "date",
+      "formats": [
+       "iso",
+       "hu",
+       "md"
+      ],
+      "max_days_ahead": 60
+     }
+    },
+    "parcel_id": {
+     "strategy": "same_line",
+     "labels": [
+      "Csomagszám",
+      "Csomagazonosító",
+      "Packet number",
+      "Parcel number"
+     ],
+     "constraint": {
+      "type": "id",
+      "min": 5,
+      "max": 32
+     }
+    }
+   }
+  }
+ ]
+}
