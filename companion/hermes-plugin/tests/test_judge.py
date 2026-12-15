@@ -75,6 +75,12 @@ class Judged(Base):
         self.assertNotIn("25 000 Ft", sent)
         self.assertEqual(seen[0]["task"], "redde_judge")
 
+    def test_the_budget_leaves_room_for_hidden_reasoning(self):
+        seen = []
+        self.offer_with(model([STRONG], seen))
+        self.assertEqual(judge.REASONING_TOKEN_ALLOWANCE, 1500)
+        self.assertEqual(seen[0]["max_tokens"], 120 * 1 + 60 + judge.REASONING_TOKEN_ALLOWANCE)
+
 
 def judge_ask(home, made, budget, now, call):
     return ORIGINAL_ASK(home, made, budget, now, call=call)
