@@ -49,8 +49,8 @@ def report(home: Path, now: float | None = None) -> dict:
 
     def where_part():
         me = places.where(home, now)
-        return {"known": bool(me.get("known")), "provider": me.get("provider"),
-                "age_min": round(float(me.get("age_s") or 0) / 60) if me.get("known") else None,
+        return {"known": bool(me.get("known")), "source": me.get("label"), "settled": bool(me.get("settled")),
+                "age_min": round(float(me.get("age_s") or 0) / 60) if me.get("known") or me.get("settled") else None,
                 "errand_places": len(places.errands(home))}
 
     def rules_part():

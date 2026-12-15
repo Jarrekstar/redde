@@ -22,6 +22,27 @@ bot. Nothing here replaces that. What this adds, all on the server, with no app 
 Kept in the main home's `redde-push/places.json`. Nothing to set up beyond what the person's bots
 already reach: HASS_URL / HASS_TOKEN (or HA_URL / HA_TOKEN) in any profile's .env; HASS_PERSON
 names their person entity when HA has more than one.
+
+**Life360** (2026-12-15): the owner's Life360 tracker is read even when HA doesn't attach it to their
+person: HASS_LIFE360 (an entity id, any profile's .env), else the one `device_tracker.life360_*` whose
+name is the owner's (accents, case and word order aside; never one attached to another person). More
+than one, or none clearly theirs: no guess, a problem in `/redde-push places` naming HASS_LIFE360.
+Its fix time is Life360's own `last_seen` (else `last_reported`, else `last_updated`), its `speed`
+km/h on a metric HA (the integration converts Life360's mph; mph on an imperial one), and `driving`
+counts as moving. Its `address` is never kept.
+
+**A phone that stopped** reports little or nothing: it has nothing new to say. So:
+- a NEW arrival is "there" from two good fixes 60 s apart (as before), or from a moving-then-stopped
+  sequence of one provider: a fix at most 120 s old, accurate to 50 m, its circle within 150 m,
+  speed at most 1 m/s, after a moving fix of the same provider in the 10 minutes before it. The card
+  then comes on the next pass (the loop reads HA every 60 s);
+- `presence()` never says "there" from a fix older than 120 s, and never "away" from an old one: a
+  quiet phone is "unknown", not gone;
+- `where()` says "not moving since …" (`settled`) when the newest fix was stationary and its provider
+  is still answering (HA read it in the last 5 min, not unavailable), up to 12 h: a description, never
+  "there" (`known` stays False).
+How often each provider's fix actually changes, moving and still, is counted (`measured` in
+`/redde-push places`) to check this against the real phones.
 """
 from __future__ import annotations
 
@@ -37,6 +58,7 @@ import urllib.parse
 import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
+from statistics import median
 
 from . import envs
 
@@ -73,6 +95,17 @@ AREA_MIN_HOURS = 3
 HA_URLS = ("HASS_URL", "HA_URL", "HOME_ASSISTANT_URL", "HASS_SERVER")
 HA_KEYS = ("HASS_TOKEN", "HA_TOKEN", "HOME_ASSISTANT_TOKEN", "HASS_ACCESS_TOKEN")
 HA_PERSON = ("HASS_PERSON", "HA_PERSON", "REDDE_HA_PERSON")
+HA_LIFE360 = ("HASS_LIFE360", "HA_LIFE360", "REDDE_HA_LIFE360")
+LIFE360 = "device_tracker.life360_"
+#: Tracker states that carry no position.
+_NO_STATE = {"unavailable", "unknown", "none", ""}
+# A phone that stopped (see the module's docstring).
+STOPPED_MPS = 1.0
+ARRIVE_WINDOW_S = 600.0
+SETTLED_MAX_S = 12 * 3600.0
+ANSWERING_S = 300.0
+TRAIL_KEEP = 8
+GAPS_KEEP = 24
 NOMINATIM = "https://nominatim.openstreetmap.org"
 #: Redde's own Places: what the app adds to the message it sends a bot on a crossing.
 _CROSSED = re.compile(r"sent because the user just (arrived at|left) (.+?), as they set in Redde's Places", re.I)
@@ -173,27 +206,89 @@ def _num(value) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def offer(home: Path, provider: str, lat, lon, accuracy_m=None, at: float | None = None, speed=0.0) -> bool:
-    """A fix from one provider ("ha:device_tracker.pixel", "tesla"); whether it was usable."""
+def offer(home: Path, provider: str, lat, lon, accuracy_m=None, at: float | None = None, speed=0.0,
+          driving: bool = False, label: str | None = None, zone: str | None = None) -> bool:
+    """A fix from one provider ("ha:device_tracker.pixel", "tesla"); whether it was usable. `speed`
+    in m/s (None: not known), `driving` the provider's own word that a drive is under way, `label`
+    what the person reads for this provider, `zone` the HA zone it puts them in."""
     lat, lon = _num(lat), _num(lon)
     if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return False
+    speed = _num(speed)
     fix = {"lat": lat, "lon": lon, "acc": _num(accuracy_m) or 50.0, "at": float(at or time.time()),
-           "speed": _num(speed) or 0.0}
+           "speed": speed if speed is not None and speed >= 0 else None, "driving": bool(driving)}
+    if label:
+        fix["label"] = str(label)[:60]
+    if zone:
+        fix["zone"] = str(zone)[:60]
     with changing(home) as state:
         fixes = state.setdefault("fixes", {})
         before = fixes.get(provider)
         if before and float(before.get("at") or 0) > fix["at"]:
             return False   # (an older one arriving late)
+        for kept in ("seen", "avail"):
+            if before and kept in before:
+                fix[kept] = before[kept]
+        _measure(state, provider, before, fix)
         fixes[provider] = fix
     return True
 
 
+def _moving(fix: dict) -> bool:
+    return float(fix.get("speed") or 0) > STOPPED_MPS or bool(fix.get("driving"))
+
+
+def _measure(state: dict, provider: str, before: dict | None, fix: dict) -> None:
+    """The debug trace: each provider's last few fixes (the trail the arrival rule reads), and how
+    long its fix took to change, moving and still, and how many reads found it unchanged."""
+    counted = state.setdefault("cadence", {}).setdefault(provider, {"moving": [], "still": [], "same": 0})
+    if before and float(before.get("at") or 0) == fix["at"]:
+        counted["same"] = int(counted.get("same") or 0) + 1
+        return
+    trail = state.setdefault("trail", {}).setdefault(provider, [])
+    trail.append([fix["at"], fix["lat"], fix["lon"], fix["acc"], fix["speed"], fix["driving"]])
+    del trail[:-TRAIL_KEEP]
+    if before:
+        mode = "moving" if _moving(before) or _moving(fix) else "still"
+        gaps = counted.setdefault(mode, [])
+        gaps.append(round(fix["at"] - float(before.get("at") or 0)))
+        del gaps[:-GAPS_KEEP]
+        log.debug("redde-push: %s fix changed after %s s (%s)", _label(provider, fix), gaps[-1], mode)
+
+
+def _label(provider: str, fix: dict | None) -> str:
+    """What the person reads for a provider (never its entity id)."""
+    if fix and fix.get("label"):
+        return str(fix["label"])
+    return "the car" if provider == "tesla" else "Home Assistant"
+
+
 def _fresh(fix: dict, now: float) -> bool:
     age = now - float(fix.get("at") or 0)
-    if age > (MAX_AGE_MOVING_S if float(fix.get("speed") or 0) > 1.0 else MAX_AGE_STILL_S):
+    if age > (MAX_AGE_MOVING_S if _moving(fix) else MAX_AGE_STILL_S):
         return False
     return float(fix.get("acc") or 9999) <= MAX_ACCURACY_M
+
+
+def _answering(fix: dict, now: float) -> bool:
+    """Its provider still answers: HA read it lately and it wasn't unavailable (fixes from outside HA,
+    like the car's, carry no such word and never count)."""
+    return fix.get("avail") is True and now - float(fix.get("seen") or 0) <= ANSWERING_S
+
+
+def _settled(fixes: dict, now: float) -> tuple[str, dict] | None:
+    """The newest tracker fix, when it was stationary (a speed, at most 1 m/s) and its provider still
+    answers: "not moving since". (HA's person entity only repeats its trackers, with no speed.)"""
+    trackers = [(p, f) for p, f in fixes.items() if not p.startswith("ha:person.")]
+    newest = max(trackers, key=lambda pf: float(pf[1].get("at") or 0), default=None)
+    if newest is None:
+        return None
+    provider, fix = newest
+    age = now - float(fix.get("at") or 0)
+    if (fix.get("speed") is None or _moving(fix) or not _answering(fix, now) or age > SETTLED_MAX_S
+            or float(fix.get("acc") or 9999) > MAX_ACCURACY_M):
+        return None
+    return newest
 
 
 def where(home: Path, now: float | None = None, state: dict | None = None) -> dict:
@@ -209,14 +304,26 @@ def where(home: Path, now: float | None = None, state: dict | None = None) -> di
             note = (f"No location yet (Home Assistant: {problem})." if problem
                     else "No location yet (Home Assistant's companion app, Life360 or the car).")
             return {"known": False, "note": note}
+        settled = _settled(fixes, now)
+        if settled is not None:
+            provider, fix = settled
+            age = max(0.0, now - float(fix["at"]))
+            at_zone = f" at {fix['zone']}" if fix.get("zone") else ""
+            return {"known": False, "settled": True, "lat": fix["lat"], "lon": fix["lon"],
+                    "accuracy_m": round(float(fix["acc"])), "age_s": round(age), "as_of": ago(age),
+                    "provider": provider, "label": _label(provider, fix), "zone": fix.get("zone") or "",
+                    "note": (f"Not moving since the last fix{at_zone}, {ago(age)} ({_label(provider, fix)}, "
+                             f"±{round(float(fix['acc']))} m): most likely still there, but too old to say for sure.")}
         age = max(0.0, now - float(newest[1].get("at") or 0))
+        label = _label(*newest)
         return {"known": False, "stale": True, "age_s": round(age), "as_of": ago(age), "provider": newest[0],
-                "note": f"The last location is from {ago(age)} ({newest[0]}), too old or rough to tell where they are."}
+                "label": label,
+                "note": f"The last location is from {ago(age)} ({label}), too old or rough to tell where they are."}
     provider, best = min(fresh, key=lambda pf: (float(pf[1].get("acc") or 9999), -float(pf[1].get("at") or 0)))
     age = max(0.0, now - float(best["at"]))
     return {"known": True, "lat": best["lat"], "lon": best["lon"], "accuracy_m": round(float(best["acc"])),
-            "age_s": round(age), "as_of": ago(age), "provider": provider,
-            "providers": sorted(p for p, _ in fresh)}
+            "age_s": round(age), "as_of": ago(age), "provider": provider, "label": _label(provider, best),
+            "moving": _moving(best), "providers": sorted(p for p, _ in fresh)}
 
 
 def presence(me: dict, lat, lon) -> tuple[str, str, int | None]:
@@ -224,6 +331,10 @@ def presence(me: dict, lat, lon) -> tuple[str, str, int | None]:
     50 m, its whole circle within 150 m; "away": as fresh and clearly outside; else unknown."""
     if lat is None or lon is None:
         return "unknown", "The place has no map pin, so I can't tell whether they're there.", None
+    if me.get("settled"):
+        dist = round(distance_m(float(me["lat"]), float(me["lon"]), float(lat), float(lon)))
+        return "unknown", (f"Not moving since {me.get('as_of')}, about {dist} m from it: too old to say whether "
+                           f"they're there."), dist
     if not me.get("known"):
         return "unknown", str(me.get("note") or "No usable location."), None
     dist = round(distance_m(float(me["lat"]), float(me["lon"]), float(lat), float(lon)))
@@ -246,6 +357,7 @@ def ha(root: Path) -> dict | None:
     if found:
         # HASS_PERSON may live in another profile's .env than HASS_URL/HASS_TOKEN.
         found["person"] = found.pop("user", None) or envs.key(root, HA_PERSON) or ""
+        found["life360"] = envs.key(root, HA_LIFE360) or ""
     return found
 
 
@@ -260,11 +372,107 @@ def _ha_request(cfg: dict, method: str, path: str, body: dict | None = None):
 
 
 def _stamp(value) -> float | None:
+    """An ISO time with its offset ("2026-12-15T10:42:07.123+01:00", "…Z"); None without one (a
+    naive time would be read in this host's zone: a guess)."""
     from datetime import datetime
+    if value is None:
+        return None
     try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
+        parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
     except (TypeError, ValueError):
         return None
+    return parsed.timestamp() if parsed.tzinfo is not None and parsed.utcoffset() is not None else None
+
+
+def _observed(entity: dict, now: float) -> float:
+    """When a tracker's position was really observed. Life360: its own `last_seen` (HA rewrites the
+    entity on every poll of Life360's servers, and `last_updated` moves with any attribute, battery
+    included), else `last_reported`, else `last_updated`. Others: `last_updated` as before. Never
+    later than now (a phone's clock ahead)."""
+    attrs = entity.get("attributes") or {}
+    if str(entity.get("entity_id") or "").startswith(LIFE360):
+        order = (attrs.get("last_seen"), entity.get("last_reported"), entity.get("last_updated"),
+                 entity.get("last_changed"))
+    else:
+        order = (entity.get("last_updated"), entity.get("last_changed"))
+    at = next((t for t in (_stamp(v) for v in order) if t is not None), now)
+    return min(at, now)
+
+
+def _motion(entity: dict) -> tuple[float | None, bool]:
+    """(speed in m/s or None, driving). Life360's `speed` is km/h on a metric HA (the integration
+    converts Life360's mph: life360/device_tracker.py, `SpeedConverter` when `units is METRIC_SYSTEM`),
+    mph on an imperial one: read as km/h (this household's HA is metric; an imperial one would make
+    3.6 km/h of threshold 3.6 mph, and `driving` still says moving). The companion app's is m/s
+    (-1: not known)."""
+    attrs = entity.get("attributes") or {}
+    speed = _num(attrs.get("speed"))
+    if str(entity.get("entity_id") or "").startswith(LIFE360):
+        return (speed / 3.6 if speed is not None and speed >= 0 else None), attrs.get("driving") is True
+    return (speed if speed is not None and speed >= 0 else None), False
+
+
+def _tracker_label(entity: dict) -> str:
+    entity_id = str(entity.get("entity_id") or "")
+    name = str((entity.get("attributes") or {}).get("friendly_name") or "").strip()
+    if entity_id.startswith(LIFE360):
+        return name if "life360" in fold(name) else f"Life360 ({name})" if name else "Life360"
+    if entity_id.startswith("person."):
+        return f"Home Assistant ({name})" if name else "Home Assistant"
+    return f"{name} (Home Assistant app)" if name else "a phone in Home Assistant"
+
+
+def _words(text: str) -> set[str]:
+    """Name words, accents and case aside, without numbers (HA's `_2` suffixes) and "life360"."""
+    return {w for w in fold(str(text).replace("_", " ")).split() if not w.isdigit() and w != "life360"}
+
+
+def _theirs(person: dict, tracker: dict) -> bool:
+    """A Life360 tracker named for this person, by its entity id or its name: every word of it one of
+    theirs, and either their entity's own name (person.zoltan: "zoltan") or two words of their full
+    name ("Zoltán Patyi" <-> life360_patyi_zoltan). A surname alone is not enough."""
+    slug = _words(str(person.get("entity_id") or "").split(".", 1)[-1])
+    full = _words((person.get("attributes") or {}).get("friendly_name") or "")
+    own = slug | full
+    tracker_id = str(tracker.get("entity_id") or "")[len(LIFE360):]
+    for words in (_words(tracker_id), _words((tracker.get("attributes") or {}).get("friendly_name") or "")):
+        if words and words <= own and (slug and slug <= words or len(words & full) >= 2):
+            return True
+    return False
+
+
+def _life360(states: list[dict], person: dict, wanted: str) -> tuple[dict | None, str, dict]:
+    """The owner's Life360 tracker when HA doesn't attach it to their person: (entity, how, problem).
+    Never one attached to another person; more than one match, or none clearly theirs, is a problem
+    naming HASS_LIFE360, not a guess (and names only trackers that matched the owner)."""
+    owner = str(person.get("entity_id") or "")
+    attached = [str(t) for t in (person.get("attributes") or {}).get("device_trackers") or []]
+    others = {str(t) for s in states if str(s.get("entity_id") or "").startswith("person.")
+              and s.get("entity_id") != owner for t in (s.get("attributes") or {}).get("device_trackers") or []}
+    by_id = {str(s.get("entity_id")): s for s in states}
+    if wanted:
+        wanted_id = wanted if wanted.startswith("device_tracker.") else f"device_tracker.{wanted}"
+        if wanted_id in others:
+            return None, "", {"problem": "HASS_LIFE360 names a tracker attached to another person in Home Assistant, "
+                                         "so it isn't used: set HASS_LIFE360 to the owner's own Life360 tracker"}
+        if wanted_id not in by_id:
+            return None, "", {"problem": f"HASS_LIFE360={wanted!r} not found in Home Assistant"}
+        return (None if wanted_id in attached else by_id[wanted_id]), "set by HASS_LIFE360", {}
+    if any(t.startswith(LIFE360) for t in attached):
+        return None, "attached to the person", {}
+    trackers = [s for s in states if str(s.get("entity_id") or "").startswith(LIFE360)
+                and s.get("entity_id") not in others]
+    matched = sorted((s for s in trackers if _theirs(person, s)), key=lambda s: str(s.get("entity_id")))
+    if len(matched) == 1:
+        return matched[0], "matched by name", {}
+    if len(matched) > 1:
+        names = [str(s.get("entity_id")) for s in matched]
+        return None, "", {"problem": f"more than one Life360 tracker matches {owner}: set HASS_LIFE360 ({', '.join(names)})",
+                          "candidates": names}
+    if trackers:   # (Life360 trackers all attached to others: the owner has none, nothing to fix)
+        return None, "", {"problem": f"no Life360 tracker is clearly {owner}'s: set HASS_LIFE360 to the owner's "
+                                     "Life360 tracker (Home Assistant, Settings, Entities, search life360)"}
+    return None, "", {}
 
 
 def _owner(states: list[dict], wanted: str) -> dict | None:
@@ -276,9 +484,17 @@ def _owner(states: list[dict], wanted: str) -> dict | None:
     return tracked[0] if len(tracked) == 1 else (people[0] if len(people) == 1 else None)
 
 
+def _forget(state: dict, keep: set) -> None:
+    """Drops every HA provider not in `keep`: a fix never outlives the owner it was read for."""
+    for part in ("fixes", "trail", "cadence"):
+        for provider in [p for p in state.get(part) or {} if p.startswith("ha:") and p not in keep]:
+            state[part].pop(provider, None)
+
+
 def ha_read(home: Path, root: Path | None = None, now: float | None = None, fetch=None) -> int:
-    """Reads the person's own entities from HA once: their person and each of its trackers, each a
-    provider of its own. How many fixes were usable."""
+    """Reads the person's own entities from HA once: their person, each of its trackers and their
+    Life360 tracker (`_life360`), each a provider of its own; nobody else's. How many fixes were
+    usable."""
     now = time.time() if now is None else now
     cfg = ha(root or home)
     if cfg is None:
@@ -297,21 +513,41 @@ def ha_read(home: Path, root: Path | None = None, now: float | None = None, fetc
             problem = f"no single person entity: set HASS_PERSON ({', '.join(candidates) or 'none found'})"
         with changing(home) as state:
             state["ha"] = {"at": now, "problem": problem, "candidates": candidates}
+            _forget(state, set())   # (whose they were can't be told now)
         return 0
     by_id = {s.get("entity_id"): s for s in states}
     trackers = [by_id[t] for t in (person.get("attributes") or {}).get("device_trackers") or [] if t in by_id]
-    usable, phones = 0, []
-    for entity in [person] + trackers:
-        attrs = entity.get("attributes") or {}
-        entity_id = str(entity.get("entity_id") or "")
-        at = _stamp(entity.get("last_updated")) or _stamp(entity.get("last_changed")) or now
-        if offer(home, f"ha:{entity_id}", attrs.get("latitude"), attrs.get("longitude"), attrs.get("gps_accuracy"), at,
-                 attrs.get("speed") or 0):
-            usable += 1
-        if entity_id.startswith("device_tracker.") and "life360" not in entity_id and attrs.get("source_type") == "gps":
-            phones.append(entity_id.split(".", 1)[1])
-    with changing(home) as state:
-        state["ha"] = {"at": now, "person": person.get("entity_id"), "phones": phones}
+    life360, how, life360_problem = _life360(states, person, cfg.get("life360") or "")
+    if life360 is not None and life360 not in trackers:
+        trackers.append(life360)
+    usable, phones, answered = 0, [], {}
+    with _locked(home):
+        for entity in [person] + trackers:
+            attrs = entity.get("attributes") or {}
+            entity_id = str(entity.get("entity_id") or "")
+            provider = f"ha:{entity_id}"
+            if str(entity.get("state") or "").strip().lower() in _NO_STATE:
+                answered[provider] = False
+                continue
+            speed, driving = _motion(entity)
+            zone = str(entity.get("state") or "")
+            zone = "" if zone.lower() in ("not_home", "driving") else zone
+            if offer(home, provider, attrs.get("latitude"), attrs.get("longitude"), attrs.get("gps_accuracy"),
+                     _observed(entity, now), speed, driving=driving, label=_tracker_label(entity), zone=zone):
+                usable += 1
+            answered[provider] = _num(attrs.get("latitude")) is not None and _num(attrs.get("longitude")) is not None
+            if entity_id.startswith("device_tracker.") and "life360" not in entity_id and attrs.get("source_type") == "gps":
+                phones.append(entity_id.split(".", 1)[1])
+        with changing(home) as state:
+            _forget(state, set(answered))
+            for provider, ok in answered.items():
+                fix = (state.get("fixes") or {}).get(provider)
+                if fix is not None:
+                    fix["avail"] = ok
+                    if ok:
+                        fix["seen"] = now
+            state["ha"] = {"at": now, "person": person.get("entity_id"), "phones": phones,
+                           "life360": how or None, **life360_problem}
     return usable
 
 
@@ -565,6 +801,28 @@ def crossing(home: Path, message, now: float | None = None) -> str | None:
     return "[Redde: they have open errands here: " + "; ".join(parts) + ". Remind them in your answer.]"
 
 
+def stopped_at(state: dict, lat: float, lon: float, now: float) -> str | None:
+    """A NEW arrival without a second fix: one provider's fix at most 120 s old, accurate to 50 m,
+    its circle within 150 m, stopped (a speed, at most 1 m/s), after a moving fix of the same provider
+    in the 10 minutes before it. A phone that stopped says nothing more, so waiting for its second
+    fix would wait for ever; a drive-by is moving inside the circle. (One that stops there, at a red
+    light beside the place, gets the card: Life360's speed, not its `driving`, which stays on for the
+    whole drive, says stopped.) Why, or None."""
+    for provider, fix in (state.get("fixes") or {}).items():
+        at, acc, speed = float(fix.get("at") or 0), float(fix.get("acc") or 9999), fix.get("speed")
+        if fix.get("avail") is False or not 0 <= now - at <= THERE_FIX_AGE_S or acc > THERE_ACCURACY_M:
+            continue
+        if speed is None or float(speed) > STOPPED_MPS:
+            continue
+        dist = distance_m(float(fix["lat"]), float(fix["lon"]), lat, lon)
+        if dist + acc > RADIUS_M:
+            continue
+        trail = (state.get("trail") or {}).get(provider) or []
+        if any(at - ARRIVE_WINDOW_S <= float(t[0]) < at and (float(t[4] or 0) > STOPPED_MPS or t[5]) for t in trail):
+            return f"stopped about {round(dist)} m from it after moving ({_label(provider, fix)}, {ago(now - at)})"
+    return None
+
+
 def visits(home: Path, now: float | None = None, asker=None, send=None, multi: bool = False) -> int:
     """Checks presence at each errand's place (Frog P2e). A card goes once a visit is verified and
     not already handled; `send(card) -> bool` (or `send(cards) -> bool` when `multi=True`). How many
@@ -600,6 +858,11 @@ def visits(home: Path, now: float | None = None, asker=None, send=None, multi: b
         elif seen == "away":
             visit.pop("there_since", None)
             visit.pop("there_last", None)
+        if float(visit.get("verified_until") or 0) <= now:
+            stopped = stopped_at(state, float(place["lat"]), float(place["lon"]), now)
+            if stopped:
+                visit["verified_until"] = now + VERIFIED_S
+                visit["why"] = stopped
         if float(visit.get("verified_until") or 0) > now and send is not None:
             payload = cards_for(errand) if multi else card_for(errand)
             if payload and send(payload):
@@ -688,13 +951,33 @@ def look(home: Path, store, now: float | None = None) -> int:
     return visits(home, now, send=send, multi=True)
 
 
+def _gaps(gaps: list) -> dict:
+    return ({"changes": len(gaps), "median_gap_s": round(median(gaps)), "max_gap_s": max(gaps)} if gaps
+            else {"changes": 0})
+
+
 def status(home: Path, now: float | None = None) -> dict:
-    """What the status page and `/redde-push places` show: providers, their age and accuracy."""
+    """What the status page and `/redde-push places` show: where they are, each provider with its age,
+    accuracy, speed and whether it was used, how often each one's fix changes, by what they read
+    (never an entity id; the `ha` part names the settings)."""
     now = time.time() if now is None else now
     state = load(home)
-    return {"where": where(home, now, state),
-            "providers": {p: {"age": ago(now - float(f.get("at") or 0)), "accuracy_m": round(float(f.get("acc") or 0)),
-                              "fresh": _fresh(f, now)} for p, f in (state.get("fixes") or {}).items()},
+    me = where(home, now, state)
+    fixes = state.get("fixes") or {}
+    used = me.get("provider") if me.get("known") or me.get("settled") else None
+    rows = []
+    for provider, fix in sorted(fixes.items(), key=lambda pf: -float(pf[1].get("at") or 0)):
+        speed = fix.get("speed")
+        rows.append({"source": _label(provider, fix), "age": ago(now - float(fix.get("at") or 0)),
+                     "accuracy_m": round(float(fix.get("acc") or 0)),
+                     "speed_kmh": round(float(speed) * 3.6) if speed is not None else None,
+                     "driving": bool(fix.get("driving")), "fresh": _fresh(fix, now),
+                     "answering": fix.get("avail") is not False, "used": provider == used})
+    measured = [{"source": _label(p, fixes.get(p)), "moving": _gaps(c.get("moving") or []),
+                 "still": _gaps(c.get("still") or []), "unchanged_polls": int(c.get("same") or 0)}
+                for p, c in (state.get("cadence") or {}).items()]
+    shown = {k: v for k, v in me.items() if k not in ("provider", "providers")}
+    return {"where": shown, "providers": rows, "measured": measured,
             "ha": state.get("ha") or {"problem": "not reached yet (HASS_URL / HASS_TOKEN in a profile's .env)"},
             "errands": [{"place": e["place"]["n"], "pinned": e["place"].get("lat") is not None,
                          "items": [i["text"] for i in e["items"]]} for e in errands(home)],

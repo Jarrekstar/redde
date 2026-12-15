@@ -74,8 +74,9 @@ class HomeAssistantTests(Base):
         used = places.ha_read(self.home, now=self.now, fetch=lambda: self.states(self.now - 10))
         self.assertEqual(used, 3)
         status = places.status(self.home, self.now)
-        self.assertEqual(set(status["providers"]), {"ha:person.zoltan", "ha:device_tracker.pixel",
-                                                     "ha:device_tracker.life360_zoltan"})
+        self.assertEqual(set(places.load(self.home)["fixes"]), {"ha:person.zoltan", "ha:device_tracker.pixel",
+                                                                "ha:device_tracker.life360_zoltan"})
+        self.assertEqual(len(status["providers"]), 3, "each shown by what the person reads, not its entity id")
         self.assertEqual(status["ha"]["phones"], ["pixel"], "the companion app, not Life360, can be asked")
 
     def test_two_people_need_a_name(self):

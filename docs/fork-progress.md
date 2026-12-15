@@ -59,6 +59,12 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 - Redde Places arrival message → turn note with that place's errands + no card this visit.
 - Area history hourly (Nominatim reverse) → `places.towns()` for recipes.
 - Car fixes: `places.offer(home, "tesla", ...)` (R4 `car.py`).
+- Life360 (2026-12-15): the owner's `device_tracker.life360_*` read without being attached to their
+  person (HASS_LIFE360, else a confident name match; ambiguity = problem, never another person's
+  tracker); fix time = `last_seen`; `speed` km/h → m/s, `driving` = moving. A NEW arrival is also
+  verified by one provider's moving-then-stopped sequence (`places.stopped_at`); a quiet phone is
+  "unknown", never "away"; `where()` says `settled` ("not moving since …") while the provider still
+  answers. `measured` in `/redde-push places`: how often each provider's fix changes.
 
 ## Watches + recipes (R3)
 
@@ -179,6 +185,7 @@ list: [mr-frog docs/redde-port-plan.md](https://github.com/Jarrekstar/mr-frog/bl
 
 ## Log
 
+- 2026-12-15: Life360 for the owner's location (`places.py`): `_life360` resolution (HASS_LIFE360 / name match / attached; other people's trackers never), `_observed` (`last_seen` → `last_reported` → `last_updated`, offset required), `_motion` (Life360 km/h, `driving`), `stopped_at` arrival rule, `settled` in `where()`, per-provider trail + change cadence (`measured`), HA fixes of anyone but the current owner dropped each read; `/redde-push places` shows sources by name (no entity ids), `/redde-push fork` location shows the source's name. Tests: `test_places_life360.py`. WebSocket stage not built.
 - 2026-12-15: Parcel pickup gaps: (1) fixed `places.lock` self-deadlock (`routines.py` uses `rooms_lock("home")`, `places._locked` reentrant), cross-profile `HASS_PERSON` lookup + problem surfacing, multi-parcel arrival cards; (2) `parcels.py` courier mail parser (AlzaBox, FOXPOST A-BOX/Z-BOX, GLS, Packeta, DPD, MPL, forwarded mails, Z-BOX auth vs opening code, place consolidation, collected/expired tick-off); (3) `watchhealth.py` model-independent 3-streak `l="now"` alerts even on `deliver="local"`, `llm_request` output token caps (1024 watch / 4096 cron), opt-in `REDDE_WATCH_FALLBACK_MODEL`; (4) `mail.py` UTF-8 IMAP search (`CHARSET UTF-8` / `UTF8=ACCEPT` + fallback) and flexible `read` IDs; (5) `receipts.py` per-notification delivery receipts (`sent`/APNs, `delivered_cleared`, `tapped`, `failed`) surfaced in `redde_why` and `/redde-push receipts`.
 - 2026-12-14: cronhide.py: cron runs' prompts marked display_kind hidden + runs titled by job (Zoltan: only the reply, never the prompt).
 - 2026-12-13: R6d: judge eval set, scripts/fork-eval.py, tests/test_judge_eval.py. R6b+c merged (#13).
