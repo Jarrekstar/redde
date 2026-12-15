@@ -6,10 +6,12 @@ car, errands as list items with a place, the card when they're verifiably there,
 import importlib
 import json
 import logging
+import os
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from test_calls import Relay, paired, plugin, read
 from test_places_life360 import iphone, life360, person
@@ -120,9 +122,12 @@ class ErrandTests(Base):
         self.assertEqual(places.visits(self.home, self.now + 90, asker=lambda h: False, send=lambda c: cards.append(c) or True), 0,
                          "once a visit")
 
+    @mock.patch.dict(os.environ, {"REDDE_PLACE_APPROACH": "off"})
     def test_spar_incident_replayed(self):
         """2026-12-13: errand saved from the car park with an old, rough fix. No 'you're there' then;
-        a verified arrival (two good fixes a minute apart) later sends the list."""
+        a verified arrival (two good fixes a minute apart) later sends the list. (The 'there' rule
+        alone: with the approach notice on, the first good fix at 20 m already notifies, see
+        test_places_approach.py.)"""
         places.offer(self.home, "ha:device_tracker.life360_z", *near(*SPAR, 200), accuracy_m=140, at=self.now - 900)
         asked = []
         args = {"action": "add", "list": "Groceries", "items": ["sour cream", "cold cuts"], "where": "Spar, Érd",

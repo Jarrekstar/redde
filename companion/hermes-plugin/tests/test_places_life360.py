@@ -7,11 +7,13 @@ speed, only ever the owner's (never another person's), the stopped-phone arrival
 Life360 integration gives (checked live 2026-12-15)."""
 import importlib
 import json
+import os
 import tempfile
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from test_calls import plugin  # noqa: F401  (loads redde_push)
 
@@ -309,7 +311,10 @@ class ArrivalTests(Base):
         self.assertNotEqual(seen, "there", "no 'there' from a 2 h old fix")
         self.assertNotEqual(seen, "away")
 
+    @mock.patch.dict(os.environ, {"REDDE_PLACE_APPROACH": "off"})
     def test_drive_by_is_no_arrival(self):
+        """The stop rule alone (approach notice off): a drive-by is no arrival. With it on, a drive-by
+        is one approach notice (test_places_approach.py)."""
         t0 = self.now
         passing = {"lat": north(*PIN, -30)[0], "lon": PIN[1], "seen": t0, "speed_kmh": 50, "driving": True}
         self.drive_in(t0, last=passing)
@@ -318,7 +323,10 @@ class ArrivalTests(Base):
         self.tick(self.household(beyond), t0 + 80)
         self.assertEqual(self.cards, [])
 
+    @mock.patch.dict(os.environ, {"REDDE_PLACE_APPROACH": "off"})
     def test_a_lone_stopped_fix_without_the_drive_needs_a_second_fix(self):
+        """The there/stop rules alone (approach notice off: one good fresh fix at 20 m is an approach
+        notice by itself)."""
         t0 = self.now
         here = {"lat": north(*PIN, -20)[0], "lon": PIN[1], "seen": t0, "speed_kmh": 0}
         self.tick(self.household(here), t0 + 10)

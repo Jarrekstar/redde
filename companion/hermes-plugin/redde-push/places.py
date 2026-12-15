@@ -46,6 +46,26 @@ counts as moving. Its `address` is never kept.
   "there" (`known` stays False).
 How often each provider's fix actually changes, moving and still, is counted (`measured` in
 `/redde-push places`) to check this against the real phones.
+
+**Approach notice** (2026-12-15, the owner: "send it each time I get near; if I just pass, I dismiss
+it"): an errand place's open items also come when a fresh fix of the owner's own tracker (at most
+120 s old, accurate to 100 m: `APPROACH_FIX_AGE_S`, `APPROACH_ACCURACY_M`) is within `APPROACH_M`
+(400 m) of the pin, counting its accuracy in his favour (distance minus accuracy). No stop, no
+dwell, no direction: a drive-past counts. The card says how far: "About 340 m from Spar" (the stop
+and "there" rules above still say "You're at Spar").
+- One notice a pass: any notice (approach, stopped or there) disarms the place; it re-arms once a
+  fix of his tracker observed after the notice is more than `REARM_M` (600 m) from the pin, and two
+  notices for one place are at least `COOLDOWN_S` (15 min) apart. So an approach notice at 380 m and
+  the stop at 40 m a minute later are ONE notice; staying there never repeats. (This replaces the
+  4 h `CARD_AGAIN_S` while the approach notice is on.) "I'm at Spar" disarms it the same way.
+- Only his own trackers (`ha:device_tracker.*` read by `ha_read`, so never another person's): not
+  HA's person entity (it repeats a tracker under its own time), not the car (anyone may drive it).
+- Within `LOCATE_NEAR_M` (1 km) and moving, while armed, the phone is asked for a fresh fix
+  (`locate`, same rate limits); that widens nothing that is notified.
+- Parcel items whose pickup deadline has passed are not offered (even before `parcels.sweep`).
+- Off: REDDE_PLACE_APPROACH=off (the process environment or any profile's .env) brings back the
+  old rule exactly: stopped or there only, again after 4 h.
+`/redde-push places` shows, per errand place, armed or disarmed, the last notice and why.
 """
 from __future__ import annotations
 
@@ -89,6 +109,14 @@ HERE_QUIET_S = 7200.0
 #: The same errand's card again only after this long (a second visit, not a second card a minute on).
 CARD_AGAIN_S = 4 * 3600.0
 FAR_FROM_FIX_M = 50_000.0
+# The approach notice (see the module's docstring).
+APPROACH_M = 400.0
+REARM_M = 600.0
+COOLDOWN_S = 900.0
+APPROACH_FIX_AGE_S = 120.0
+APPROACH_ACCURACY_M = 100.0
+LOCATE_NEAR_M = 1000.0
+APPROACH_SWITCH = ("REDDE_PLACE_APPROACH",)
 # Home Assistant, area history.
 HA_EVERY_S = 60.0
 AREA_EVERY_S = 3600.0
@@ -719,37 +747,50 @@ def _visit(state: dict, key: str) -> dict:
     return state.setdefault("visits", {}).setdefault(key, {})
 
 
-def card_for(errand: dict) -> dict:
-    """The card for being at an errand's place: taken, it checks the items off."""
+def card_for(errand: dict, dist: float | None = None) -> dict:
+    """The card for being at an errand's place (`dist` None), or near it (`dist` metres away: the
+    approach notice): taken, it checks the items off."""
     place = errand["place"]["n"]
     texts = [i["text"] for i in errand["items"]]
     lists_named = sorted({str(i["list"]) for i in errand["items"]})
-    return {"title": f"At {place}: {', '.join(texts)}"[:60],
-            "why": f"You're at {place}, and these are still on {', '.join(lists_named)}",
+    head, where_ = ((f"At {place}", f"You're at {place}") if dist is None
+                    else (f"Near {place}", f"About {_metres(dist)} m from {place}"))
+    return {"title": f"{head}: {', '.join(texts)}"[:60],
+            "why": f"{where_}, and these are still on {', '.join(lists_named)}",
             "request": f"I got them at {place}: check off {', '.join(texts)} on {', '.join(lists_named)}"}
 
 
-def cards_for(errand: dict) -> list[dict]:
-    """One self-contained notification's cards for arriving at a place: one card for short errands,
-    or one card per parcel/item (in a single push) so every locker code and deadline fits intact."""
+def cards_for(errand: dict, dist: float | None = None) -> list[dict]:
+    """One self-contained notification's cards for arriving at a place (`dist` None) or getting near
+    it (`dist` metres away): one card for short errands, or one card per parcel/item (in a single
+    push) so every locker code and deadline fits intact."""
     items = errand.get("items") or []
     place = errand["place"]["n"]
     if not items:
         return []
+    head = f"At {place}" if dist is None else f"Near {place}"
     has_parcels = any(isinstance(i.get("parcel"), dict) for i in items)
-    if not has_parcels and (len(items) == 1 or len(f"At {place}: {', '.join(i['text'] for i in items)}") <= 60):
-        return [card_for(errand)]
+    if not has_parcels and (len(items) == 1 or len(f"{head}: {', '.join(i['text'] for i in items)}") <= 60):
+        return [card_for(errand, dist)]
     cards = []
     for item in items[:5]:
         text = str(item.get("text") or "")
         list_name = str(item.get("list") or "Parcel pickups")
         parcel = item.get("parcel") if isinstance(item.get("parcel"), dict) else None
         if parcel and parcel.get("title"):
-            # fork: parcels.py writes the card itself (courier, item or sender, locker, code, COD, deadline).
-            why = str(parcel.get("why") or "")
-            if len(why) + len(place) + 6 <= 120:
-                why = f"{why} · at {place}" if why else f"At {place}"
-            cards.append({"title": str(parcel["title"])[:60], "why": why[:120],
+            # fork: parcels.py writes the card itself (courier, item or sender, locker, code, COD, deadline);
+            # where he is goes after it when it fits, never instead of any of it.
+            why, title = str(parcel.get("why") or ""), str(parcel["title"])
+            said = ([f"at {place}"] if dist is None
+                    else [f"about {_metres(dist)} m from {place}", f"{_metres(dist)} m away"])
+            for where_ in said:
+                if len(why) + len(where_) + 3 <= 120:
+                    why = f"{why} · {where_}" if why else where_[0].upper() + where_[1:]
+                    break
+            else:
+                if dist is not None and len(title) + len(f" · {_metres(dist)} m away") <= 60:
+                    title = f"{title} · {_metres(dist)} m away"
+            cards.append({"title": title[:60], "why": why[:120],
                           "request": f"Picked up at {place}: check off {text} on {list_name}"[:300]})
         elif parcel:
             courier = parcel.get("courier") or "Parcel"
@@ -766,7 +807,7 @@ def cards_for(errand: dict) -> list[dict]:
             if cod:
                 title_parts.append(cod)
             title = " · ".join(title_parts)[:60]
-            why_parts = [f"At {place}"]
+            why_parts = [f"At {place}" if dist is None else f"About {_metres(dist)} m from {place}"]
             if who:
                 why_parts.append(who)
             if deadline:
@@ -777,8 +818,9 @@ def cards_for(errand: dict) -> list[dict]:
             request = f"Picked up at {place}: check off {text} on {list_name}"[:300]
             cards.append({"title": title, "why": why, "request": request})
         else:
-            cards.append({"title": f"At {place}: {text}"[:60],
-                          "why": f"You're at {place}, still on {list_name}"[:120],
+            where_ = f"You're at {place}" if dist is None else f"About {_metres(dist)} m from {place}"
+            cards.append({"title": f"{head}: {text}"[:60],
+                          "why": f"{where_}, still on {list_name}"[:120],
                           "request": f"I got it at {place}: check off {text} on {list_name}"[:300]})
     return cards
 
@@ -855,7 +897,9 @@ def here(home: Path, place_words: str, now: float | None = None) -> dict:
         return {"errands": [], "said": f"Nothing on their lists for {place_words}."}
     with changing(home) as state:
         for errand in hits:
-            _visit(state, errand["key"])["here_until"] = now + HERE_QUIET_S
+            visit = _visit(state, errand["key"])
+            visit["here_until"] = now + HERE_QUIET_S
+            _disarm(visit, now)   # (and no approach notice until they have been away)
     return {"errands": [{"place": e["place"]["n"], "items": [i["text"] for i in e["items"]],
                          "lists": sorted({str(i["list"]) for i in e["items"]})} for e in hits],
             "said": "Tell them these; check them off with 'check' when they say they've got them."}
@@ -899,28 +943,119 @@ def stopped_at(state: dict, lat: float, lon: float, now: float) -> str | None:
     return None
 
 
+def approach_on(home: Path) -> bool:
+    """The approach notice, on unless REDDE_PLACE_APPROACH says off."""
+    said = (envs.key(home, APPROACH_SWITCH) or "on").strip().lower()
+    return said not in ("off", "0", "false", "no")
+
+
+def _own_tracker(provider: str) -> bool:
+    """His own trackers as `ha_read` keeps them (never another person's): not HA's person entity,
+    which repeats a tracker under its own time, nor the car, which anyone may drive."""
+    return provider.startswith("ha:device_tracker.")
+
+
+def _nearest(state: dict, lat: float, lon: float, now: float) -> dict | None:
+    """His tracker fix closest to the pin, accuracy in his favour, from fixes at most 120 s old and
+    accurate to 100 m: {gap (distance minus accuracy), dist, at, moving, label}, else None."""
+    best = None
+    for provider, fix in (state.get("fixes") or {}).items():
+        if not _own_tracker(provider) or fix.get("avail") is False:
+            continue
+        at, acc = float(fix.get("at") or 0), float(fix.get("acc") or 9999)
+        if not 0 <= now - at <= APPROACH_FIX_AGE_S or acc > APPROACH_ACCURACY_M:
+            continue
+        dist = distance_m(float(fix["lat"]), float(fix["lon"]), lat, lon)
+        row = {"gap": dist - acc, "dist": dist, "at": at, "moving": _moving(fix), "label": _label(provider, fix)}
+        if best is None or row["gap"] < best["gap"]:
+            best = row
+    return best
+
+
+def _armed(visit: dict, now: float) -> bool:
+    """Armed for a notice. (A visit kept before the approach notice existed: disarmed while its last
+    card is under 4 h old, so a deploy doesn't repeat one.)"""
+    if "armed" in visit:
+        return bool(visit["armed"])
+    return now - float(visit.get("carded") or 0) >= CARD_AGAIN_S
+
+
+def _disarm(visit: dict, now: float) -> None:
+    visit["armed"] = False
+    visit["disarmed_at"] = now
+
+
+def _rearm(state: dict, visit: dict, lat: float, lon: float, now: float) -> None:
+    """Re-arms a disarmed place once one of his trackers was seen, after it was disarmed, more than
+    600 m from the pin, accurate to 100 m (from the trail, so a fix between two polls counts too)."""
+    if _armed(visit, now):
+        return
+    since = float(visit.get("disarmed_at") or visit.get("carded") or 0)
+    for provider, trail in (state.get("trail") or {}).items():
+        if not _own_tracker(provider):
+            continue
+        for at, flat, flon, acc, *_ in trail:
+            if (float(at) > since and float(acc if acc is not None else 9999) <= APPROACH_ACCURACY_M
+                    and distance_m(float(flat), float(flon), lat, lon) > REARM_M):
+                visit["armed"] = True
+                visit["rearmed_at"] = float(at)
+                visit.pop("here_until", None)   # (gone: "I'm at Spar" was about that visit)
+                return
+
+
+def _metres(dist: float) -> int:
+    """A distance as said: to 10 m."""
+    return max(10, int(round(float(dist) / 10.0)) * 10)
+
+
+def _open(errand: dict, now: float) -> dict:
+    """The errand less parcel items already collected or expired, or past their pickup deadline."""
+    def gone(item: dict) -> bool:
+        parcel = item.get("parcel")
+        if not isinstance(parcel, dict):
+            return False
+        deadline = _num(parcel.get("deadline_ts"))
+        return str(parcel.get("status") or "") in ("collected", "expired") or (deadline is not None and deadline < now)
+    return {**errand, "items": [i for i in errand.get("items") or [] if not gone(i)]}
+
+
 def visits(home: Path, now: float | None = None, asker=None, send=None, multi: bool = False) -> int:
-    """Checks presence at each errand's place (Frog P2e). A card goes once a visit is verified and
-    not already handled; `send(card) -> bool` (or `send(cards) -> bool` when `multi=True`). How many
-    notifications went."""
+    """Checks presence at each errand's place (Frog P2e), and his approach to it. A card goes once a
+    visit is verified or (approach notice on) he is within 400 m, while the place is armed and out of
+    its cooldown (off: not carded in the last 4 h); `send(card) -> bool` (or `send(cards) -> bool`
+    when `multi=True`). How many notifications went."""
     now = time.time() if now is None else now
-    pending = errands(home)
+    pending = [e for e in (_open(e, now) for e in errands(home)) if e["items"]]
     if not pending:
         return 0
     state = load(home)
     me = where(home, now, state)
+    approach = approach_on(home)
     sent, asked = 0, False
     for errand in pending:
         place = errand["place"]
-        visit = dict((state.get("visits") or {}).get(errand["key"]) or {})
-        if float(visit.get("here_until") or 0) > now or now - float(visit.get("carded") or 0) < CARD_AGAIN_S:
-            continue
         if place.get("lat") is None:
+            continue
+        lat, lon = float(place["lat"]), float(place["lon"])
+        visit = dict((state.get("visits") or {}).get(errand["key"]) or {})
+        kept = dict(visit)
+        if approach:
+            _rearm(state, visit, lat, lon, now)
+            blocked = not _armed(visit, now) or now - float(visit.get("noticed") or 0) < COOLDOWN_S
+        else:
+            blocked = now - float(visit.get("carded") or 0) < CARD_AGAIN_S
+        if float(visit.get("here_until") or 0) > now or blocked:
+            if visit != kept:   # (re-armed)
+                with changing(home) as fresh:
+                    fresh.setdefault("visits", {})[errand["key"]] = visit
             continue
         seen, why, dist = presence(me, place["lat"], place["lon"])
         fix_at = now - float(me.get("age_s") or 0)
+        nearest = _nearest(state, lat, lon, now) if approach else None
         near = seen == "unknown" and dist is not None and dist <= VISIT_NEAR_M
-        if (near or (seen == "there" and visit.get("there_since") is not None)) and not asked:
+        coming = (nearest is not None and nearest["moving"] and APPROACH_M < nearest["gap"]
+                  and nearest["dist"] <= LOCATE_NEAR_M)
+        if (near or coming or (seen == "there" and visit.get("there_since") is not None)) and not asked:
             asked = bool((asker or locate)(home))
         if seen == "there":
             since, last = visit.get("there_since"), visit.get("there_last")
@@ -939,11 +1074,19 @@ def visits(home: Path, now: float | None = None, asker=None, send=None, multi: b
             if stopped:
                 visit["verified_until"] = now + VERIFIED_S
                 visit["why"] = stopped
-        if float(visit.get("verified_until") or 0) > now and send is not None:
-            payload = cards_for(errand) if multi else card_for(errand)
+        about, said = None, ""
+        if float(visit.get("verified_until") or 0) > now:
+            said = str(visit.get("why") or "there")
+        elif nearest is not None and nearest["gap"] <= APPROACH_M:
+            about = nearest["dist"]
+            said = f"approach, about {_metres(about)} m ({nearest['label']}, {ago(now - nearest['at'])})"
+        if said and send is not None:
+            payload = cards_for(errand, about) if multi else card_for(errand, about)
             if payload and send(payload):
-                visit["carded"] = now
+                visit["carded"] = visit["noticed"] = now
+                visit["notice_why"] = said
                 visit.pop("verified_until", None)
+                _disarm(visit, now)
                 sent += 1
         with changing(home) as fresh:
             fresh.setdefault("visits", {})[errand["key"]] = visit
@@ -1056,8 +1199,33 @@ def status(home: Path, now: float | None = None) -> dict:
     return {"where": shown, "providers": rows, "measured": measured,
             "ha": state.get("ha") or {"problem": "not reached yet (HASS_URL / HASS_TOKEN in a profile's .env)"},
             "errands": [{"place": e["place"]["n"], "pinned": e["place"].get("lat") is not None,
-                         "items": [i["text"] for i in e["items"]]} for e in errands(home)],
+                         "items": [i["text"] for i in e["items"]],
+                         "notice": _notice(home, e, (state.get("visits") or {}).get(e["key"]) or {}, now)}
+                        for e in errands(home)],
             "towns": towns(home, now)}
+
+
+def _notice(home: Path, errand: dict, visit: dict, now: float) -> dict:
+    """One errand place's notice, in plain words: armed or not, the last one and why."""
+    noticed = float(visit.get("noticed") or visit.get("carded") or 0)
+    shown = {"last": ago(now - noticed) if noticed else "none yet",
+             "why": str(visit.get("notice_why") or visit.get("why") or "") if noticed else ""}
+    if errand["place"].get("lat") is None:
+        return {"armed": "no map pin, so no notice", **shown}
+    if not approach_on(home):
+        again = CARD_AGAIN_S - (now - float(visit.get("carded") or 0))
+        return {"armed": "approach notice off (REDDE_PLACE_APPROACH=off): only once stopped or there"
+                + (f", again in {round(again / 60)} min" if again > 0 else ""), **shown}
+    if _armed(visit, now):
+        armed = f"armed: notifies within {round(APPROACH_M)} m"
+    elif visit.get("here_until"):
+        armed = f"disarmed: they said they're there; re-arms once more than {round(REARM_M)} m from it"
+    else:
+        armed = f"disarmed: re-arms once more than {round(REARM_M)} m from it"
+    wait = COOLDOWN_S - (now - float(visit.get("noticed") or 0))
+    if wait > 0:
+        armed += f"; no new notice for {max(1, round(wait / 60))} min"
+    return {"armed": armed, **shown}
 
 
 def slash(home: Path, words: list[str]) -> str:
