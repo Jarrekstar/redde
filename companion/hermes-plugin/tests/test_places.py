@@ -5,12 +5,14 @@ car, errands as list items with a place, the card when they're verifiably there,
 2026-12-13 Spar incident replayed."""
 import importlib
 import json
+import logging
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
 from test_calls import Relay, paired, plugin, read
+from test_places_life360 import iphone, life360, person
 
 places = importlib.import_module("redde_push.places")
 core, lists, trace = plugin.core, plugin.lists, plugin.ideas.gate.trace
@@ -271,6 +273,129 @@ class ToolAndLoopTests(Base):
         self.assertFalse(me["known"])
         self.assertIn("HASS_PERSON", me["note"])
         self.assertIn("person.zoltan", me["note"])
+
+
+class OwnerGuardTests(Base):
+    """The live household's shapes (2026-12-15; coordinates invented): person.zoltan "Zoltan" with two
+    iPhones, person.kriszti "Kriszti" with her Samsung, and two Life360 trackers attached to nobody,
+    "Zoltan Patyi" and "Krisztina Bencsik". The owner is never located from her tracker."""
+    MINE = "device_tracker.life360_zoltan_patyi"
+    HERS = "device_tracker.life360_krisztina_bencsik"
+    OFFICE = (47.4500, 18.9800)
+    HER_SPOT = (47.3871, 18.9051)
+
+    def setUp(self):
+        super().setUp()
+        self.env("HASS_PERSON=person.zoltan")
+
+    def env(self, *lines):
+        (self.home / ".env").write_text("HASS_URL=http://ha.local:8123\nHASS_TOKEN=abc\n" + "".join(l + "\n" for l in lines))
+
+    def household(self, her_samsung="SM-S911B"):
+        at = self.now - 30
+        return [
+            person("person.zoltan", "Zoltan", ["device_tracker.zoltan_iphone", "device_tracker.zoltan_iphone_2"],
+                   *self.OFFICE, at=at),
+            person("person.kriszti", "Kriszti", ["device_tracker.sm_s911b"]),
+            iphone("device_tracker.zoltan_iphone", "Zoltan iPhone", *self.OFFICE, at=at),
+            iphone("device_tracker.zoltan_iphone_2", "Zoltan iPhone 2", *self.OFFICE, at=at, accuracy=35),
+            iphone("device_tracker.sm_s911b", her_samsung, *self.HER_SPOT, at=at),
+            life360(self.MINE, "Zoltan Patyi", *self.OFFICE, seen=self.now - 20),
+            life360(self.HERS, "Krisztina Bencsik", *self.HER_SPOT, seen=self.now - 5, accuracy=5),
+        ]
+
+    def read(self, states):
+        return places.ha_read(self.home, now=self.now, fetch=lambda: states)
+
+    def life360_fixes(self):
+        return sorted(p for p in places.load(self.home).get("fixes") or {} if "life360" in p)
+
+    def test_her_tracker_set_for_the_owner_is_refused(self):
+        self.env("HASS_PERSON=person.zoltan", f"HASS_LIFE360={self.HERS}")
+        self.read(self.household())
+        kept = places.load(self.home)
+        self.assertEqual(self.life360_fixes(), [], "no Life360 fix from her tracker (and no guess instead)")
+        problem = kept["ha"]["problem"]
+        self.assertIn("HASS_LIFE360", problem)
+        self.assertIn("person.kriszti", problem)
+        self.assertIn("person.zoltan", problem)
+        self.assertIn("no Life360 fix used", problem)
+        self.assertIn("ha:device_tracker.zoltan_iphone", kept["fixes"], "his other providers still work")
+        me = places.where(self.home, self.now)
+        self.assertTrue(me["known"])
+        self.assertEqual(me["provider"], "ha:device_tracker.zoltan_iphone")
+        self.assertAlmostEqual(me["lat"], self.OFFICE[0])
+
+    def test_tracker_named_like_her_attached_tracker_is_refused(self):
+        self.env("HASS_PERSON=person.zoltan", "HASS_LIFE360=device_tracker.life360_kb")
+        states = self.household(her_samsung="Bencsik Galaxy")
+        states.append(life360("device_tracker.life360_kb", "K. Bencsik", *self.HER_SPOT, seen=self.now - 5))
+        self.read(states)
+        self.assertEqual(self.life360_fixes(), [])
+        self.assertIn("person.kriszti", places.load(self.home)["ha"]["problem"])
+
+    def test_owner_tracker_set_by_setting_is_used(self):
+        self.env("HASS_PERSON=person.zoltan", f"HASS_LIFE360={self.MINE}")
+        self.read(self.household())
+        kept = places.load(self.home)
+        self.assertEqual(self.life360_fixes(), [f"ha:{self.MINE}"])
+        self.assertEqual(kept["ha"]["life360"], "set by HASS_LIFE360")
+        self.assertNotIn("problem", kept["ha"])
+
+    def test_single_name_matches_one_whole_word_when_unique(self):
+        self.read(self.household())
+        kept = places.load(self.home)
+        self.assertEqual(self.life360_fixes(), [f"ha:{self.MINE}"], '"Zoltan" is one whole word of "Zoltan Patyi"')
+        self.assertEqual(kept["ha"]["life360"], "matched by name")
+        self.assertNotIn("problem", kept["ha"])
+
+    def test_single_name_with_two_trackers_having_the_word_is_ambiguous(self):
+        states = self.household()
+        states.append(life360("device_tracker.life360_zoltan_kovacs", "Zoltan Kovacs", *self.OFFICE, seen=self.now - 20))
+        self.read(states)
+        kept = places.load(self.home)
+        self.assertEqual(self.life360_fixes(), [], "no guess")
+        self.assertIn("more than one", kept["ha"]["problem"])
+        self.assertEqual(kept["ha"]["candidates"], ["device_tracker.life360_zoltan_kovacs", self.MINE])
+
+    def test_single_name_claimed_by_another_person_is_not_matched(self):
+        states = self.household()
+        states.append(person("person.zoltan_jr", "Zoltan", []))
+        self.read(states)
+        self.assertEqual(self.life360_fixes(), [])
+        self.assertIn("HASS_LIFE360", places.load(self.home)["ha"]["problem"])
+
+    def test_single_name_is_not_a_prefix(self):
+        self.env("HASS_PERSON=person.kriszti")
+        self.read(self.household())
+        kept = places.load(self.home)
+        self.assertEqual(self.life360_fixes(), [], '"Kriszti" is not "Krisztina": left to HASS_LIFE360')
+        self.assertIn("no Life360 tracker is clearly person.kriszti's", kept["ha"]["problem"])
+
+    def test_her_tracker_never_reaches_the_store_status_or_logs(self):
+        # (as an earlier read with the hole would have left it)
+        places.offer(self.home, f"ha:{self.HERS}", *self.HER_SPOT, accuracy_m=5, at=self.now - 60,
+                     label="Life360 (Krisztina Bencsik)")
+        self.env("HASS_PERSON=person.zoltan", f"HASS_LIFE360={self.HERS}")
+        logger = logging.getLogger("redde_push")
+        seen = []
+        handler = logging.Handler(level=logging.DEBUG)
+        handler.emit = lambda record: seen.append(record.getMessage())
+        before = logger.level
+        logger.addHandler(handler)
+        logger.setLevel(logging.DEBUG)
+        try:
+            self.read(self.household())
+            self.read(self.household())
+            shown = places.slash(self.home, []) + json.dumps(places.status(self.home, self.now), ensure_ascii=False)
+        finally:
+            logger.removeHandler(handler)
+            logger.setLevel(before)
+        stored = (self.home / "redde-push" / "places.json").read_text()
+        for text in (stored, shown, "\n".join(seen)):
+            low = text.lower()
+            for hers in ("krisztina", "bencsik", str(self.HER_SPOT[0]), "sm_s911b", "sm-s911b"):
+                self.assertNotIn(hers.lower(), low)
 
 
 if __name__ == "__main__":
