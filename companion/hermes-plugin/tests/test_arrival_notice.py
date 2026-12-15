@@ -5,7 +5,8 @@ run: the Tesco notice came with both codes, but a tap opened Redde on the chat l
 found later read like a data log ("FOXPOST · code 222581511", sender, locker, "nothing to pay", "390 m
 away"). Now:
 
-- the notice is a briefing-style note (`k` "routine", `x` "brief", `i` "place-arrival", `p` "default",
+- (with REDDE_ARRIVAL_BOTCHAT=off since the same day's "push plus cards", test_arrival_botchat.py)
+  the notice is a briefing-style note (`k` "routine", `x` "brief", `i` "place-arrival", `p` "default",
   no bot, no run session): Redde opens a briefing whole on a tap (Notifier.route, `task == "brief"`);
 - one buzz a visit: the check-off cards go beside it as an ideas note marked quiet (`z` "drawer");
 - short, warm words: the place's everyday name, one line per parcel with its code, and only what to
@@ -137,9 +138,14 @@ class Wording(unittest.TestCase):
 
 
 class Delivery(unittest.TestCase):
-    """What `arrive` (the loop's notify) sends, as the phone gets it."""
+    """What `arrive` (the loop's notify) sends, as the phone gets it, with REDDE_ARRIVAL_BOTCHAT=off.
+    (2026-12-15, "push plus cards": by default the arrival is Mr. Frog's note and his cards in his
+    chat, test_arrival_botchat.py; this briefing and its quiet ideas note are what off brings back.)"""
 
     def setUp(self):
+        env = mock.patch.dict("os.environ", {"REDDE_ARRIVAL_BOTCHAT": "off"})
+        env.start()
+        self.addCleanup(env.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name)

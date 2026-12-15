@@ -77,6 +77,12 @@ amount and its payment code, named as not the opening code; cash on delivery) or
 within 24 h ("due today", "due tomorrow"); never the sender, the locker, the distance, "paid". The
 check-off cards (`cards_for`, Do It ticks the item off) go beside it as an ideas note marked quiet
 (`z` "drawer"): one buzz a visit.
+
+**In Mr. Frog's chat** (2026-12-15, "push plus cards", default): the above only with
+REDDE_ARRIVAL_BOTCHAT=off. Otherwise `arrive` hands the notice to botchat.py: ONE notification,
+Mr. Frog's, whose tap opens his Bot Chat, where a hidden prompt has had him post one Collected /
+Later card per parcel; the title says the place's everyday name ("Tesco"). Visits, the cooldown and
+the triggers above are unchanged: `arrive` still says only whether the notification went.
 """
 from __future__ import annotations
 
@@ -846,13 +852,13 @@ def _errand_emoji(items: list[dict]) -> str:
     return "🛒" if "shopping" in kinds or not kinds - {""} else "📍"
 
 
-def notice_for(errand: dict, dist: float | None = None, now: float | None = None) -> dict:
+def notice_for(errand: dict, dist: float | None = None, now: float | None = None, name: str | None = None) -> dict:
     """The one notification for an errand's place: {title, body}. `dist` set: the approach notice
     (said the same, but a shopping errand says Near, not At). Parcels first, a line each; other
-    items after, on one line."""
+    items after, on one line. `name`: the place as the title says it (botchat.everyday_name)."""
     now = time.time() if now is None else now
     items = errand.get("items") or []
-    place = short_place(errand["place"])
+    place = name or short_place(errand["place"])
     boxes = [i for i in items if isinstance(i.get("parcel"), dict)][:5]
     others = [str(i.get("text") or "").strip() for i in items if not isinstance(i.get("parcel"), dict)]
     others = [t for t in others if t]
@@ -1278,7 +1284,14 @@ def arrive(home: Path, store, errand: dict, dist: float | None = None, now: floa
     it whole over the chat list (Redde's `Notifier.route`, `task == "brief"`), marked "now" (he asked
     for it). Then, only if it went, the check-off cards (`cards_for`) as an ideas note marked quiet
     (`z` "drawer": no sound, no banner), so Do It still checks the parcel off from Redde's deck. One
-    buzz a visit. Whether the notice went."""
+    buzz a visit. Whether the notice went.
+
+    Fork, 2026-12-15 ("push plus cards"): by default the notice is Mr. Frog's instead (botchat.py:
+    one notification whose tap opens his Bot Chat, where he has just posted a card per parcel); the
+    above only with REDDE_ARRIVAL_BOTCHAT=off."""
+    from . import botchat
+    if botchat.on(home):
+        return botchat.arrive(home, store, errand, dist, now)
     from . import core, gate, ideas, routines, trace
     now = time.time() if now is None else now
     said = notice_for(errand, dist, now)

@@ -631,6 +631,14 @@ class Routines:
             except Exception:
                 log.debug("redde-push: places failed", exc_info=True)
             try:
+                # fork: an arrival's cards go into Mr. Frog's chat from the Dashboard's process
+                # (botchat.py): it says it is alive, and takes on the arrivals the other process found.
+                from . import botchat
+                if self.store.devices and botchat.can_post():
+                    botchat.beat(self.stores.root, self.store)
+            except Exception:
+                log.debug("redde-push: the arrival watcher failed", exc_info=True)
+            try:
                 # Leave-By Alerts' traffic re-checks whose time has come (leave.py).
                 leave.send_due(self.store, self.send)
             except Exception:

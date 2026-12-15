@@ -48,12 +48,28 @@ marked `# fork:` and listed here, so a merge conflict is easy to place.
 | `redde-push/routines.py` (loop) | `rules.look` (senses the home), `parcels.sweep`, `parcels.tend` (unreadable-mail alerts, layout self-repair), then `places.look` each pass, under the `home` lock (avoids `places.lock` deadlock) |
 | `redde-push/routines.py` (loop) | `car.start` (TeslaMate thread, once per process) |
 | `redde-push/routines.py` (loop) | `household.look`, `people.look` after `places.look`; `cronhide.sweep` |
+| `redde-push/routines.py` (loop) | `botchat.beat` in the Dashboard's process (the arrival watcher, see below) |
 | `redde-push/__init__.py` (`_on_reply`) | `cronhide.tidy` for a cron run's session |
+| `redde-push/__init__.py` (`_on_reply`, `_on_turn_end`) | `_arrival_reply` / `_arrival_ended`: Mr. Frog's answer to an arrival's hidden prompt is not pushed as a reply, nor its failure (`botchat.quiet_reply`, `quiet_end`) |
 | `redde-push/routines.py` (watch finds) | `watchrules.check` before a find is sent: held, quiet or sent |
 | `redde-push/watches.py` | `set_up` returns the watch id; `keep_an_eye_on` takes `must` and `watch` |
 
-Fork-only modules: `gate.py` (gate + budget), `trace.py` (receipts), `receipts.py` (push delivery receipts), `places.py` (location fusion, errands, area history), `parcels.py` (courier mail → place-pinned parcel pickup errands), `parcellayouts.py` + `parcel_layouts.json` + `parcel_fixtures.json` (descriptor-driven parcel mail reading, test mails), `parcelrepair.py` (validated self-repair of mail layouts), `watchrules.py` (watch requirements, revisions), `watchhealth.py` (watch failure-streak alerts + output token caps), `recipes.py` (watch search recipes), `home.py` (HA states, zones, host health as facts), `rules.py` + `rules_default.json` (the home's rules), `car.py` (TeslaMate MQTT), `household.py` (home routine offers), `judge.py` (model second look in the gate), `redact.py`, `people.py` (people, dates, in touch), `mind.py` (idea runs' context and rules), `briefings.py` (wrap-up: held back, health), `status.py` (`/redde-push fork`), `importfrog.py` (one-off Frog import), `cronhide.py` (cron prompts hidden in run transcripts). Fork-only files: `FORK.md`, `docs/fork-progress.md`, `.github/workflows/fork-ci.yml`, `scripts/fork-eval.py`, `tests/eval/`,
+Fork-only modules: `gate.py` (gate + budget), `trace.py` (receipts), `receipts.py` (push delivery receipts), `places.py` (location fusion, errands, area history), `parcels.py` (courier mail → place-pinned parcel pickup errands), `parcellayouts.py` + `parcel_layouts.json` + `parcel_fixtures.json` (descriptor-driven parcel mail reading, test mails), `parcelrepair.py` (validated self-repair of mail layouts), `watchrules.py` (watch requirements, revisions), `watchhealth.py` (watch failure-streak alerts + output token caps), `recipes.py` (watch search recipes), `home.py` (HA states, zones, host health as facts), `rules.py` + `rules_default.json` (the home's rules), `car.py` (TeslaMate MQTT), `household.py` (home routine offers), `judge.py` (model second look in the gate), `redact.py`, `people.py` (people, dates, in touch), `mind.py` (idea runs' context and rules), `briefings.py` (wrap-up: held back, health), `status.py` (`/redde-push fork`), `importfrog.py` (one-off Frog import), `cronhide.py` (cron prompts hidden in run transcripts), `botchat.py` (the arrival notice in Mr. Frog's Bot Chat). Fork-only files: `FORK.md`, `docs/fork-progress.md`, `.github/workflows/fork-ci.yml`, `scripts/fork-eval.py`, `tests/eval/`,
 `scripts/fork-tests.py`.
+
+## Settings
+
+- `REDDE_ARRIVAL_BOTCHAT` (default on; `off` in the process environment or any profile's `.env`):
+  the arrival notice at a place with parcels waiting (`places.arrive`, `botchat.py`, 2026-12-15
+  "push plus cards"). On: ONE notification, Mr. Frog's (`k` routine, `p` mr-frog, `d` Mr. Frog,
+  `l` now, no `x`/`i`/`o`/`s`/`z`), whose tap opens his Bot Chat, sent after a hidden prompt has had
+  him post one Collected / Later card per parcel there; the title says the place's everyday name
+  ("Tesco"), the body every code. No Bot Chat, a busy chat, a failed or slow turn, or no Dashboard
+  process: the notification alone, the reason in the plugin's trace (`redde-push/trace.jsonl`, its
+  `cards` field) and the log. Costs one model
+  call an arrival and one a card tap. Off: the briefing-style note and the quiet check-off ideas
+  note, exactly as before.
+- `REDDE_PLACE_APPROACH` (default on): the approach notice within 400 m (`places.py`).
 
 ## CI
 
