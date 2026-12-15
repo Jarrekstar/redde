@@ -25,8 +25,11 @@ names their person entity when HA has more than one.
 
 **Life360** (2026-12-15): the owner's Life360 tracker is read even when HA doesn't attach it to their
 person: HASS_LIFE360 (an entity id, any profile's .env), else the one `device_tracker.life360_*` whose
-name is the owner's (accents, case and word order aside; never one attached to another person). More
-than one, or none clearly theirs: no guess, a problem in `/redde-push places` naming HASS_LIFE360.
+name is the owner's (accents, case and word order aside; a one-word name, "Zoltan", as one whole word
+of the tracker's, "Zoltan Patyi", when only one tracker has it and no other person is called it).
+Never one attached to another person, nor one that looks like another person's and not the owner's,
+even when HASS_LIFE360 names it. More than one, or none clearly theirs: no guess, a problem in
+`/redde-push places` naming HASS_LIFE360.
 Its fix time is Life360's own `last_seen` (else `last_reported`, else `last_updated`), its `speed`
 km/h on a metric HA (the integration converts Life360's mph; mph on an imperial one), and `driving`
 counts as moving. Its `address` is never kept.
@@ -441,10 +444,70 @@ def _theirs(person: dict, tracker: dict) -> bool:
     return False
 
 
+def _identity(entity: dict, prefix: str = "") -> set[str]:
+    """An entity's name words: its entity id (less `prefix`) and its friendly name."""
+    entity_id = str(entity.get("entity_id") or "").split(".", 1)[-1]
+    entity_id = entity_id[len(prefix):] if prefix and entity_id.startswith(prefix) else entity_id
+    return _words(entity_id) | _words((entity.get("attributes") or {}).get("friendly_name") or "")
+
+
+def _single_name(person: dict) -> str:
+    """A person called by one word ("Zoltan"): that word, else ""."""
+    words = _words((person.get("attributes") or {}).get("friendly_name") or "")
+    return next(iter(words)) if len(words) == 1 else ""
+
+
+def _owners(person: dict, tracker: dict) -> bool:
+    """The tracker is named for the owner: `_theirs`, or the owner's one-word name is a whole word of it."""
+    token = _single_name(person)
+    return _theirs(person, tracker) or bool(token and token in _identity(tracker, "life360_"))
+
+
+def _like(a: str, b: str) -> bool:
+    """Two name words alike for the guard: equal, or one starts the other ("kriszti", "krisztina").
+    Looser than a match on purpose: refusing costs a Life360 fix, accepting would locate the wrong person."""
+    return a == b or min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a))
+
+
+def _someone_elses(states: list[dict], person: dict, tracker: dict) -> str:
+    """The other person entity a Life360 tracker looks like (by their entity id, name or a tracker
+    attached to them; words the owner shares, a surname or "iphone", aside), when it isn't the owner's
+    by name: their entity id, else ""."""
+    if _owners(person, tracker):
+        return ""
+    by_id = {str(s.get("entity_id")): s for s in states}
+    owner = str(person.get("entity_id") or "")
+
+    def words(who: dict) -> set[str]:
+        attached = (who.get("attributes") or {}).get("device_trackers") or []
+        return _identity(who).union(*(_identity(by_id[str(t)]) for t in attached if str(t) in by_id))
+
+    mine = words(person)
+    seen = {w for w in _identity(tracker, "life360_") if len(w) >= 3}
+    for other in sorted((s for s in states if str(s.get("entity_id") or "").startswith("person.")
+                         and s.get("entity_id") != owner), key=lambda s: str(s.get("entity_id"))):
+        theirs = {w for w in words(other) - mine if len(w) >= 3}
+        if any(_like(a, b) for a in seen for b in theirs):
+            return str(other.get("entity_id"))
+    return ""
+
+
 def _life360(states: list[dict], person: dict, wanted: str) -> tuple[dict | None, str, dict]:
     """The owner's Life360 tracker when HA doesn't attach it to their person: (entity, how, problem).
-    Never one attached to another person; more than one match, or none clearly theirs, is a problem
-    naming HASS_LIFE360, not a guess (and names only trackers that matched the owner)."""
+    Never one attached to another person, nor one that looks like another person's and not the
+    owner's (`_someone_elses`), even when HASS_LIFE360 names it; more than one match, or none clearly
+    theirs, is a problem naming HASS_LIFE360, not a guess (and names only trackers that matched the owner)."""
+    found, how, problem = _life360_candidate(states, person, wanted)
+    other = _someone_elses(states, person, found) if found is not None else ""
+    if other:
+        owner = str(person.get("entity_id") or "")
+        said = "HASS_LIFE360 points at" if wanted else "the Life360 tracker matched by name is"
+        return None, "", {"problem": f"{said} a tracker that looks like {other}'s, not {owner}'s; no Life360 fix "
+                                     f"used: set HASS_LIFE360 to {owner}'s own Life360 tracker"}
+    return found, how, problem
+
+
+def _life360_candidate(states: list[dict], person: dict, wanted: str) -> tuple[dict | None, str, dict]:
     owner = str(person.get("entity_id") or "")
     attached = [str(t) for t in (person.get("attributes") or {}).get("device_trackers") or []]
     others = {str(t) for s in states if str(s.get("entity_id") or "").startswith("person.")
@@ -463,6 +526,12 @@ def _life360(states: list[dict], person: dict, wanted: str) -> tuple[dict | None
     trackers = [s for s in states if str(s.get("entity_id") or "").startswith(LIFE360)
                 and s.get("entity_id") not in others]
     matched = sorted((s for s in trackers if _theirs(person, s)), key=lambda s: str(s.get("entity_id")))
+    token = _single_name(person)
+    claimed = any(token in _identity(s) for s in states if str(s.get("entity_id") or "").startswith("person.")
+                  and s.get("entity_id") != owner)
+    if not matched and token and not claimed:   # "Zoltan" <-> "Zoltan Patyi": a whole word, never a prefix
+        matched = sorted((s for s in trackers if token in _identity(s, "life360_")),
+                         key=lambda s: str(s.get("entity_id")))
     if len(matched) == 1:
         return matched[0], "matched by name", {}
     if len(matched) > 1:
