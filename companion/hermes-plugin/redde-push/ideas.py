@@ -288,7 +288,8 @@ def offer(store: core.Store, home: Path, profile: str, name: str, ideas, now: fl
                          "else, or nothing."}
     if not kept:
         return {"error": "No ideas to send: give each one a \"request\" (and a \"title\")."}
-    if len(sent_lately(home, profile, now)) >= HOURLY:
+    place_linked = dialed and level == "now" and "errand" in (kinds or [])   # fork: an arrival at a place can't wait
+    if not place_linked and len(sent_lately(home, profile, now)) >= HOURLY:
         return {"error": f"You've sent ideas {HOURLY} times in the last hour: wait, and offer them together."}
     phones = store.devices
     if not phones:

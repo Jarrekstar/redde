@@ -1,0 +1,377 @@
+{
+ "version": 1,
+ "fixtures": [
+  {
+   "name": "case1-alzabox-paid-ready",
+   "source": "real mail 2026-12-15, codes replaced by dummies",
+   "message": {
+    "id": "fx:1",
+    "from": "Alza.hu",
+    "address": "segito@alza.hu",
+    "subject": "Vedd át 1076145315 sz. megrendelésed",
+    "date": "2026-12-15T06:35:00Z"
+   },
+   "lines": [
+    "Megrendelés 1076145315",
+    " Vedd át a megrendelésed az AlzaBoxból",
+    " 1076145315 sz. megrendelésed megérkezett a(z) Budaörs - Kinizsi út (TESCO) AlzaBoxba, melynek címe: Kinizsi út 1–3, Budaörs. (térkép/navigáció)",
+    " Javasoljuk, hogy hozz táskát magaddal,",
+    "mert igyekszünk a lehető legkevesebb műanyag csomagolóanyagot használni.",
+    " A megrendelés darabból áll. Ne felejtsd el mindet magaddal vinni!",
+    " Kód az átvételhez",
+    " A fizetendő összeg",
+    " Az átvétel határideje",
+    " 123 456",
+    " Kifizetve",
+    " Szerda 12.16. 23:59",
+    " Részletek/változtatás",
+    " Számla letöltése",
+    " Serpenyő TESCOMA Mineral serpenyő, 28cm átmérő",
+    " 1x",
+    " 18 272 HUF",
+    " Vasaló Tefal FV9848E0 Ultimate Pure",
+    " 1x",
+    " 35 990 HUF",
+    " Szállítás - AlzaBox",
+    " 1x",
+    " 790 HUF"
+   ],
+   "expect": {
+    "descriptor": "alza-box",
+    "status": "ready",
+    "courier": "AlzaBox",
+    "locker": "Budaörs - Kinizsi út (TESCO)",
+    "address": "Kinizsi út 1–3, Budaörs",
+    "code": "123456",
+    "code_display": "123 456",
+    "auth_code": null,
+    "cod": null,
+    "cod_paid": true,
+    "deadline": "2026-12-16 23:59",
+    "parcel_id": "1076145315"
+   }
+  },
+  {
+   "name": "case2-foxpost-abox-forwarded",
+   "source": "real mail 2026-12-15 (forwarded), codes replaced by dummies, forwarder pseudonymised",
+   "message": {
+    "id": "fx:2",
+    "from": "Krisztina Minta",
+    "address": "kriszti@example.com",
+    "subject": "Fwd: Csomagod megérkezett",
+    "date": "2026-12-15T10:25:00Z"
+   },
+   "lines": [
+    "---------- Forwarded message ---------",
+    "From: FOXPOST <no-reply@foxpost.hu>",
+    "Date: Tue, 15 Dec 2026, 11:05",
+    "Subject: Csomagod megérkezett",
+    "To: Krisztina Minta . <kriszti@example.com>",
+    "*Kedves Krisztina Minta .!*",
+    "Ezúton értesítünk, hogy *LPP Hungary Kft.* által feladott csomagod",
+    "megérkezett, amely átvehető az alábbiak szerint:",
+    "Csomagautomata megnevezése: *FOXPOST A-BOX Budaörs Tesco*",
+    "Csomagautomata pontos címe: * 2040 Budaörs, Kinizsi út 1-3.*",
+    "Megközelítés: *HU169 számú beltéri automatánk a Fressnapf üzlet előtt",
+    "található. Az automatát minden hétköznap 06:30-07:30 között ürítjük és",
+    "töltjük.*",
+    "*Nyitókód: 555000111*",
+    "Csomagod Packeta azonosítószáma: *Z0000000001*",
+    "Csomagod FOXPOST azonosítószáma: *CLFOX100000000000001",
+    "<https://example.invalid/track>*",
+    "Csomagátvétel határideje: *2026-12-20 11:00*",
+    "Utánvételi összeg: *0 Ft*"
+   ],
+   "expect": {
+    "descriptor": "foxpost-arrival",
+    "status": "ready",
+    "courier": "FOXPOST",
+    "sender": "LPP Hungary Kft.",
+    "locker": "FOXPOST A-BOX Budaörs Tesco",
+    "address": "2040 Budaörs, Kinizsi út 1-3.",
+    "code": "555000111",
+    "auth_code": null,
+    "cod": null,
+    "deadline": "2026-12-20 11:00",
+    "parcel_id": "CLFOX100000000000001",
+    "note_contains": "Fressnapf"
+   }
+  },
+  {
+   "name": "case3-foxpost-zbox-pay-first",
+   "source": "real mail 2026-12-09, codes replaced by dummies, recipient pseudonymised",
+   "message": {
+    "id": "fx:3",
+    "from": "FOXPOST",
+    "address": "no-reply@foxpost.hu",
+    "subject": "Csomagod megérkezett",
+    "date": "2026-12-09T10:58:00Z"
+   },
+   "lines": [
+    "Kedves Minta Zoltán!",
+    "Ezúton értesítünk, hogy Tokgalaxis által feladott csomagod megérkezett, amely átvehető az alábbiak szerint:",
+    "Csomagautomata megnevezése: FOXPOST Z-BOX Budaörs XXXLutz",
+    "Csomagautomata pontos címe: 2040 Budaörs, Kinizsi utca 5.",
+    "Megközelítés: HU11167 számű kültéri automatánk az XXXLutz bejáratánál található. Az automatát minden hétköznap 15:00-16:00 között ürítjük és töltjük.",
+    "Csomagod FOXPOST azonosítószáma: CLFOX100000000000002",
+    "Csomagátvétel határideje: 2026-12-14 11:52",
+    "Utánvételi összeg: 4560 Ft",
+    "A gyorsabb és érintkezésmentes fizetés érdekében használd az új FOXPOST applikációt, vagy Z-BOX csomagautomata esetében fizethetsz a fizetési linken",
+    " keresztül is.",
+    "Sikeres fizetést követően a csomagod átvételéhez szükséges nyitókódot egy újabb értesítőben küldjük.Bővebb információért kattints a linkre: Link",
+    "A fizetési linken elsőként a következő hitelesítési kódot szükséges megadnod: 000111",
+    "Fizetési link: ITT"
+   ],
+   "expect": {
+    "descriptor": "foxpost-arrival",
+    "status": "ready_unpaid",
+    "courier": "FOXPOST",
+    "sender": "Tokgalaxis",
+    "locker": "FOXPOST Z-BOX Budaörs XXXLutz",
+    "address": "2040 Budaörs, Kinizsi utca 5.",
+    "code": null,
+    "auth_code": "000111",
+    "cod": "4560 Ft",
+    "deadline": "2026-12-14 11:52",
+    "parcel_id": "CLFOX100000000000002"
+   }
+  },
+  {
+   "name": "case4-foxpost-zbox-opening-code-after-payment",
+   "source": "case 3 with its last two lines replaced by the two lines of the follow-up mail",
+   "message": {
+    "id": "fx:4",
+    "from": "FOXPOST",
+    "address": "no-reply@foxpost.hu",
+    "subject": "Csomagod megérkezett",
+    "date": "2026-12-09T11:06:00Z"
+   },
+   "lines": [
+    "Kedves Minta Zoltán!",
+    "Ezúton értesítünk, hogy Tokgalaxis által feladott csomagod megérkezett, amely átvehető az alábbiak szerint:",
+    "Csomagautomata megnevezése: FOXPOST Z-BOX Budaörs XXXLutz",
+    "Csomagautomata pontos címe: 2040 Budaörs, Kinizsi utca 5.",
+    "Megközelítés: HU11167 számű kültéri automatánk az XXXLutz bejáratánál található. Az automatát minden hétköznap 15:00-16:00 között ürítjük és töltjük.",
+    "Csomagod FOXPOST azonosítószáma: CLFOX100000000000002",
+    "Csomagátvétel határideje: 2026-12-14 11:52",
+    "Utánvételi összeg: 4560 Ft",
+    "A gyorsabb és érintkezésmentes fizetés érdekében használd az új FOXPOST applikációt, vagy Z-BOX csomagautomata esetében fizethetsz a fizetési linken",
+    " keresztül is.",
+    "Sikeres fizetést követően a csomagod átvételéhez szükséges nyitókódot egy újabb értesítőben küldjük.Bővebb információért kattints a linkre: Link",
+    "Nyitókód: 777888",
+    "Add meg a nyitókódot a Z-BOX automata kezelőpaneljén!"
+   ],
+   "expect": {
+    "descriptor": "foxpost-arrival",
+    "status": "ready",
+    "courier": "FOXPOST",
+    "code": "777888",
+    "auth_code": null,
+    "cod": "4560 Ft",
+    "deadline": "2026-12-14 11:52",
+    "parcel_id": "CLFOX100000000000002"
+   }
+  },
+  {
+   "name": "case5-foxpost-prenotice",
+   "source": "built around the lines quoted from the real mail; surrounding text invented",
+   "message": {
+    "id": "fx:5",
+    "from": "FOXPOST",
+    "address": "no-reply@foxpost.hu",
+    "subject": "Előértesítés",
+    "date": "2026-12-14T08:00:00Z"
+   },
+   "lines": [
+    "Kedves Ügyfelünk!",
+    "Értesítünk, hogy hamarosan csomagod érkezik.",
+    "A csomagot még nem adták át a FOXPOST részére.",
+    "Feladó: muziker.com",
+    "Csomagszám: CLFOX100000000000003",
+    "Átvételi pont: FOXPOST A-BOX Budaörs Tesco",
+    "Amint a csomag megérkezik az automatába, értesítünk."
+   ],
+   "expect": {
+    "descriptor": "foxpost-prenotice",
+    "status": "waiting",
+    "courier": "FOXPOST",
+    "sender": "muziker.com",
+    "locker": "FOXPOST A-BOX Budaörs Tesco",
+    "code": null,
+    "auth_code": null,
+    "deadline": null,
+    "parcel_id": "CLFOX100000000000003"
+   }
+  },
+  {
+   "name": "case6-gls-deliverypoint-planned",
+   "source": "built around the lines quoted from the real mail; surrounding text invented",
+   "message": {
+    "id": "fx:6",
+    "from": "GLS Hungary",
+    "address": "noreply@gls-hungary.com",
+    "subject": "GLS Átadópont csomaginformáció / GLS DeliveryPoints parcel information",
+    "date": "2026-12-15T07:10:00Z"
+   },
+   "lines": [
+    "Tisztelt Címzett!",
+    "",
+    "Csomagja GLS Átadópontra érkezik.",
+    "",
+    "Feladó:",
+    "",
+    " Berkemann Bartók",
+    "",
+    "Csomagszám:",
+    "",
+    " 3436709729",
+    "",
+    "GLS Átadópont:",
+    "",
+    " GLS Automata Tesco Kinizsi út Budaörs",
+    "",
+    " 2040, BUDAÖRS, Kinizsi út 1-3.",
+    "",
+    "Utánvét összege:",
+    "",
+    " 0",
+    "",
+    "Tervezett kézbesítés:",
+    "",
+    " 2026. 12. 16.",
+    "",
+    "Köszönjük, hogy a GLS-t választotta!"
+   ],
+   "expect": {
+    "descriptor": "gls-deliverypoint",
+    "status": "waiting",
+    "courier": "GLS",
+    "sender": "Berkemann Bartók",
+    "locker": "GLS Automata Tesco Kinizsi út Budaörs",
+    "address": "2040 Budaörs, Kinizsi út 1-3.",
+    "code": null,
+    "cod": null,
+    "deadline": null,
+    "planned": "2026-12-16",
+    "parcel_id": "3436709729"
+   }
+  },
+  {
+   "name": "case7-gls-home-delivery-doorstep-pin",
+   "source": "invented around the quoted PIN line",
+   "message": {
+    "id": "fx:7",
+    "from": "GLS Hungary",
+    "address": "noreply@gls-hungary.com",
+    "subject": "GLS csomagját ma kézbesítjük",
+    "date": "2026-12-15T06:00:00Z"
+   },
+   "lines": [
+    "Tisztelt Címzett!",
+    "",
+    "Csomagját ma kézbesítjük a megadott címre.",
+    "",
+    "Feladó:",
+    "",
+    " Példa Webshop",
+    "",
+    "Csomagszám:",
+    "",
+    " 3436709730",
+    "",
+    "Átvételi PIN-kód: A4XSK",
+    "",
+    "A futár a kézbesítéskor kéri a PIN-kódot."
+   ],
+   "expect": {
+    "descriptor": "gls-home-delivery",
+    "status": "home_delivery",
+    "courier": "GLS",
+    "code": null,
+    "auth_code": null,
+    "locker": null,
+    "deadline": null
+   }
+  },
+  {
+   "name": "synthetic-packeta-ready",
+   "source": "INVENTED: no real Packeta mail seen yet",
+   "message": {
+    "id": "fx:p",
+    "from": "Packeta",
+    "address": "info@packeta.hu",
+    "subject": "A csomagod átvehető",
+    "date": "2026-12-15T09:00:00Z"
+   },
+   "lines": [
+    "Szia!",
+    "A csomagod átvehető.",
+    "Feladó: Példa Bolt",
+    "Átvételi hely: Packeta Z-BOX Budaörs Auchan",
+    "Cím: 2040 Budaörs, Sport utca 2-4.",
+    "Nyitókód: 482913",
+    "Átvehető eddig: 2026.12.22",
+    "Csomagszám: Z1234567890"
+   ],
+   "expect": {
+    "descriptor": "packeta",
+    "status": "ready",
+    "code": "482913",
+    "deadline": "2026-12-22 23:59",
+    "locker": "Packeta Z-BOX Budaörs Auchan"
+   }
+  },
+  {
+   "name": "synthetic-dpd-ready",
+   "source": "INVENTED: no real DPD mail seen yet",
+   "message": {
+    "id": "fx:d",
+    "from": "DPD Hungary",
+    "address": "noreply@dpd.hu",
+    "subject": "Csomagja átvehető a DPD Pickup ponton",
+    "date": "2026-12-15T09:00:00Z"
+   },
+   "lines": [
+    "Tisztelt Ügyfelünk!",
+    "Csomagja átvehető.",
+    "Pickup pont: DPD Pickup Budaörs MOL",
+    "Átvételi kód: 7310",
+    "Átvételi határidő: 2026-12-21",
+    "Utánvét: 2 990 Ft",
+    "Csomagszám: 09981234567890"
+   ],
+   "expect": {
+    "descriptor": "dpd",
+    "status": "ready",
+    "code": "7310",
+    "cod": "2 990 Ft",
+    "deadline": "2026-12-21 23:59"
+   }
+  },
+  {
+   "name": "synthetic-mpl-ambiguous-code-is-unreadable",
+   "source": "INVENTED: a code in three groups is never read in part",
+   "message": {
+    "id": "fx:m",
+    "from": "MPL",
+    "address": "ertesites@posta.hu",
+    "subject": "Küldeménye átvehető a csomagautomatában",
+    "date": "2026-12-15T09:00:00Z"
+   },
+   "lines": [
+    "Tisztelt Címzett!",
+    "Küldeménye átvehető.",
+    "Csomagautomata: MPL Csomagautomata Budaörs Tesco",
+    "Nyitókód: 55 12 90",
+    "Átvételi határidő: 2026. 12. 19.",
+    "Csomagszám: JJH30000000000000"
+   ],
+   "expect": {
+    "descriptor": "mpl",
+    "status": "unreadable",
+    "code": null,
+    "deadline": "2026-12-19 23:59"
+   }
+  }
+ ]
+}

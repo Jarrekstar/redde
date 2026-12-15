@@ -177,7 +177,8 @@ class ParcelsPipelineTests(unittest.TestCase):
         self.assertEqual(len(errands), 1)
         self.assertEqual(len(errands[0]["items"]), 1)
         self.assertIn("code 339922", errands[0]["items"][0]["text"])
-        self.assertIn("auth 774411", errands[0]["items"][0]["text"])
+        # 2026-12-15 (real-mail CASE 4): once the opening code is in, the payment auth code is no longer shown.
+        self.assertNotIn("774411", errands[0]["items"][0]["text"])
 
     def test_collected_mail_ticks_off_errand_and_drops_from_open_errands(self):
         parcels.ingest(self.home, ALZA_MSG, ALZA_BODY, now=self.now, get=_fake_geo)
