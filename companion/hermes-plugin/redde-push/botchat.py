@@ -3,7 +3,7 @@
 Near a place with parcels waiting, ONE notification: the codes in its words, and a tap that opens
 Mr. Frog's Bot Chat (a `routine` note with `p` "mr-frog" and no `x`/`i`/`o`/`s`: Redde's bot route,
 Shared/PushSeal.swift `fill` -> userInfo "bot", Echo/Services/Notifier.swift `route` ->
-`LaunchRouter.requestBot`). In that chat, before the note goes, Mr. Frog has posted one short line
+`LaunchRouter.requestBot`). In that chat, just after the note has gone, Mr. Frog posts one short line
 and one `choice` card per parcel ("Alza locker: 795 591"; Collected / Later): the plugin gives him
 the parcels as a hidden prompt (`display_kind` "hidden", as a workstream's report goes into its
 chat, work.py `report`), which the person never sees, only his answer. A Collected tap comes back to
@@ -11,24 +11,32 @@ him as the person's message, and he ticks the parcel's list item off with `redde
 parcel is collected: lists.py `change`, parcels.collected_from_list). Later: a few words, nothing
 else. Every tap is a model call (the app sends it as a message); the arrival itself is one.
 
+The notification goes FIRST (2026-12-15, the owner: "the three minutes delay is unacceptable"; a
+notice about a place arrives at the place, never held): `arrive` sends it at once, in the same
+call, with no wait of any kind, and returns whether it went, as before. It carries every code, so it
+never needs the cards. The cards come after, best effort: nothing waits on them and nothing is sent
+when they are done or fail; the plugin's trace says how they went (a `cards` line: "posted", or
+"none: <why>"). The tap may beat them by seconds.
+
 Which process: Hermes runs this plugin's loop in both its gateway and its Dashboard, and the "home"
 pass (places.look, so this) runs in whichever holds its lock at the time. A hidden prompt can only be
 put into a chat from the Dashboard's process (work.py `call`: Hermes's session methods, in-process).
 The Hermes API's runs (`POST /v1/runs`, work_runs.py `turn`) have no hidden kind, so the prompt
-would show in the chat as the person's message, and need the bot's own API key. So an arrival is a
-job in the main home's `redde-push/arrival-jobs.json`, and the Dashboard's process does it (its
-watcher, started by the loop's `beat` there, looks every second), in this process or the other.
-Whoever claims a job (under a file lock) is the only one that sends its notification. With no
-Dashboard alive (no beat in `ALIVE_S`), or none claiming it within `HANDOFF_WAIT`, the process that
-found the arrival sends the notification alone. `arrive` waits for the job's outcome either way, so
-it says, as before, whether the notification went.
+would show in the chat as the person's message, and need the bot's own API key. So an arrival's
+cards are a job in the main home's `redde-push/arrival-jobs.json`, done by the Dashboard's process.
+`arrive` writes the job and starts one small daemon thread (`follow`, its hard deadline `WORKER_S`)
+and returns: every wait is that thread's, never the loop's. In the Dashboard, the thread claims
+the job and does it (`post`); in the gateway, the Dashboard's watcher (started by the loop's `beat`
+there, looks every second) claims it, and the thread only watches it to its end, to trace a job no
+Dashboard took on in `HANDOFF_WAIT`, or one it took and never finished. A job is claimed under a
+file lock, once, only while fresh (`HANDOFF_WAIT`): one prompt an arrival, never a late one (a job
+a restarted process left behind is dropped, traced, by the watcher). With no Dashboard alive (no beat
+in `ALIVE_S`), no Bot Chat or no parcels, no job: a trace line, nothing else.
 
-The notification goes AFTER his turn, so the tap lands on the cards; when there is no Bot Chat, the
-chat is busy past `BUSY_WAIT`, the prompt can't be put in or his turn fails or runs past
-`TURN_WAIT`, it goes anyway (the codes are in it), and `trace` says why there were no cards. His
-answer to the hidden prompt is not pushed as a reply (`quiet_reply`, `_on_reply`), nor a failure of
-that turn (`quiet_end`): one notification an arrival. The marks are in a file too, since the turn
-may end in the other process.
+His answer to the hidden prompt is not pushed as a reply (`quiet_reply`, `_on_reply`), nor a failure
+of that turn (`quiet_end`): one notification an arrival. The mark is made before the prompt goes in
+and lasts `MARK_S` (an answer up to 10 minutes late is still his), for one reply. The marks are in
+a file too, since the turn may end in the other process.
 
 Not held by a daily cap, quiet hours or spacing (`l` "now", no gate). Off:
 REDDE_ARRIVAL_BOTCHAT=off (the process environment or any profile's .env) brings back the briefing
@@ -58,14 +66,19 @@ CHAT_TITLE = "Bot Chat"
 #: The most cards a `redde_show` call takes (cards.MAX_CARDS), and the most parcels given cards.
 CARDS_PER_CALL = 4
 MOST_PARCELS = 8
-#: A busy chat is waited on this long; his turn this long after the prompt went in.
+#: A busy chat is waited on this long; his turn this long after the prompt went in (only to say in
+#: the trace how the cards went: the notification has gone already). On the worker's thread only.
 BUSY_WAIT = 60.0
 TURN_WAIT = 120.0
-#: A job no Dashboard has claimed after this long is sent as the notification alone.
+#: A job no Dashboard has claimed after this long gets no cards (none come late).
 HANDOFF_WAIT = 20.0
-#: A job the Dashboard claimed and hasn't sent this long past its own deadlines (it was restarted):
-#: the process that found the arrival sends it.
+#: A job the Dashboard claimed and hasn't finished this long past its own deadlines (it was
+#: restarted): traced as not finished.
 RESCUE_S = 30.0
+#: The worker's hard deadline, from its start: every wait above fits in it.
+WORKER_S = 240.0
+#: How long the mark that keeps his answer off the phone lasts (one reply).
+MARK_S = 600.0
 #: A Dashboard is alive while its loop beat within this long (the loop beats every 30 s).
 ALIVE_S = 90.0
 #: How often a wait looks again.
@@ -80,8 +93,9 @@ BEAT = "arrival-dashboard.json"
 #: What Mr. Frog is told, hidden: the place by its everyday name, and a line per parcel (`_line`).
 #: No list, item or parcel id: the list and the item by their words, as the person sees them.
 PROMPT = (
-    "[Redde, not the user: they are near {place}, where {waiting}. They don't see this note. Redde "
-    "sends them one notification with the codes once you have answered, and its tap opens this chat.\n"
+    "[Redde, not the user: they are near {place}, where {waiting}. They don't see this note. Redde has "
+    "already sent them one notification with the codes, and its tap opens this chat, so your cards should "
+    "simply be here when they look.\n"
     "Now: write one short, friendly line (no codes, no parcel details), then call redde_show (search for it "
     "if it isn't loaded) with one card of type \"choice\" per parcel below, in this order, at most 4 cards "
     "per call (a second call for the rest). Each card: \"title\" exactly as given, \"subtitle\" as given "
@@ -281,9 +295,10 @@ def _read(root: Path, name: str) -> dict:
 # ---- the turn's reply, kept off the phone -------------------------------------------------------
 
 def hold(root: Path, session: str, until: float) -> None:
-    """Marks the chat: its next reply is Mr. Frog's answer to the hidden prompt."""
+    """Marks the chat: its next reply is Mr. Frog's answer to the hidden prompt. Made before the
+    prompt goes in, so no answer can come before it."""
     with _locked(root, MARKS) as marks:
-        now = time.time()
+        now = _clock()
         for key in [k for k, v in marks.items() if float((v or {}).get("until") or 0) < now - KEEP_S]:
             marks.pop(key, None)
         marks[session] = {"state": "waiting", "until": until}
@@ -296,7 +311,7 @@ def quiet_reply(root: Path, session: str) -> bool:
         return False
     with _locked(root, MARKS) as marks:
         mark = marks.get(session)
-        if not mark or mark.get("state") != "waiting" or float(mark.get("until") or 0) < time.time():
+        if not mark or mark.get("state") != "waiting" or float(mark.get("until") or 0) < _clock():
             return False
         mark["state"] = "replied"
         return True
@@ -309,10 +324,10 @@ def quiet_end(root: Path, session: str, failed: bool) -> bool:
         return False
     with _locked(root, MARKS) as marks:
         mark = marks.get(session)
-        if not mark or mark.get("state") not in ("waiting", "replied") or float(mark.get("until") or 0) < time.time():
+        if not mark or mark.get("state") not in ("waiting", "replied") or float(mark.get("until") or 0) < _clock():
             return False
         mark["state"] = "failed" if failed and mark.get("state") == "waiting" else "ended"
-        mark["until"] = time.time() + 30   # (read by the waiting job, then dropped)
+        mark["until"] = _clock() + 30   # (read by the waiting job, then dropped)
         return True
 
 
@@ -351,22 +366,27 @@ def _submit(chat: str, text: str) -> None:
     work.call("prompt.submit", {"session_id": runtime, "text": text, "queued": True, "display_kind": "hidden"})
 
 
-def post(root: Path, chat: str, text: str) -> tuple[bool, str]:
-    """The hidden prompt into the bot's chat, once it is idle, and his turn awaited: (it answered,
-    why not). In the Dashboard's process only."""
+def post(root: Path, chat: str, text: str, until: float | None = None) -> tuple[bool, str]:
+    """The hidden prompt into the bot's chat, once it is idle, and his turn watched to its end:
+    (it answered, why not). In the Dashboard's process only, on the cards' worker thread (`follow`)
+    or the watcher's, never the loop's: nothing is sent whatever comes of it. `until`: the hard
+    deadline every wait here ends by."""
     from . import work
-    deadline = _clock() + BUSY_WAIT
+    until = _clock() + BUSY_WAIT + TURN_WAIT if until is None else until
+    deadline = min(_clock() + BUSY_WAIT, until)
     while _busy(chat) and _clock() < deadline:
         _sleep(POLL)
     if _busy(chat):
         return False, f"{BOT_NAME}'s chat was busy for {round(BUSY_WAIT)} s"
-    hold(root, chat, _clock() + TURN_WAIT + 60)
+    # The mark first: his answer can't come before it, however soon it comes; it outlives the
+    # wait below by far (MARK_S), so a late answer is still kept off the phone, once.
+    hold(root, chat, _clock() + MARK_S)
     try:
         _submit(chat, text)
     except work.WorkError as error:
         release(root, chat)
         return False, f"the prompt couldn't go into {BOT_NAME}'s chat: {error}"
-    deadline, ran = _clock() + TURN_WAIT, False
+    deadline, ran = min(_clock() + TURN_WAIT, until), False
     while _clock() < deadline:
         state = mark_of(root, chat)
         if state in ("replied", "ended"):
@@ -418,114 +438,156 @@ def _watch(root: Path, store) -> None:
 
 # ---- jobs ----------------------------------------------------------------------------------------
 
-def _claim(root: Path, key: str, by: str, states=("queued",)) -> dict | None:
-    """The job, now `by`'s, when it was in one of `states`: one owner, one notification."""
+#: A job's states: "queued" (written by `arrive`) -> "posting" (claimed by the Dashboard, fresh
+#: only) -> "done"; or "queued" -> "expired" (no Dashboard took it in HANDOFF_WAIT); or "posting"
+#: -> "abandoned" (not finished by the worker's deadline). Every move is a claim under the file's
+#: lock, and only the move into "posting" puts a prompt in: one an arrival, never late, never twice.
+#: Nothing in a job is ever sent to a phone: the notification went before the job was written.
+
+def _claim(root: Path, key: str, by: str, states=("queued",), fresh: float | None = None) -> dict | None:
+    """The job, now `by`'s, when it was in one of `states` (and, `fresh` set, written no longer
+    ago than that): one owner a step."""
     with _locked(root, JOBS) as jobs:
         job = jobs.get(key)
         if not job or job.get("state") not in states:
+            return None
+        if fresh is not None and _clock() - float(job.get("at") or 0) > fresh:
             return None
         job.update({"state": by, "claimed": _clock(), "pid": os.getpid()})
         return dict(job)
 
 
-def _settle(root: Path, key: str, sent: int, why: str) -> None:
+def _cards(root: Path, title: str, why: str) -> None:
+    """How an arrival's cards went, as one trace line (route "cards", its `cards` field "posted" or
+    "none: <why>"): the owner's only sign of it. Never a notification."""
+    from . import trace
+    trace.write(root, {"route": "cards", "code": "errand", "titles": [title], "gated": False, "profile": BOT,
+                       "cards": "posted" if not why else f"none: {why}"})
+    if why:
+        log.info("redde-push: an arrival's cards weren't posted: %s", why)
+
+
+def _finish(root: Path, key: str, job: dict, why: str) -> bool:
+    """The Dashboard's job, done: traced, unless it was given up on meanwhile (`follow`, past its
+    deadline), when it says nothing more."""
     with _locked(root, JOBS) as jobs:
-        if key in jobs:
-            jobs[key].update({"state": "done", "sent": sent, "why": why, "done": _clock()})
+        found = jobs.get(key)
+        if not found or found.get("state") != "posting":
+            log.info("redde-push: an arrival's cards ended after they were given up on (%s)", why or "posted")
+            return False
+        found.update({"state": "done", "why": why, "done": _clock()})
+    _cards(root, str(job.get("title") or ""), why)
+    return True
 
 
-def drain(root: Path, store) -> int:
-    """The Dashboard's watcher: every job waiting, done (its prompt, then its notification). How
-    many."""
+def _do(root: Path, key: str, job: dict, until: float | None = None) -> bool:
+    """One job, claimed ("posting"): the prompt into the chat, his turn watched (by `until`), the
+    outcome traced. Sends nothing."""
+    ok, why = post(root, job["chat"], job["prompt"], until)
+    return _finish(root, key, job, why)
+
+
+def drain(root: Path, store=None) -> int:
+    """The Dashboard's watcher (its own thread): every fresh job waiting, done; a stale one (its
+    finder's worker gone with a restart) dropped and traced, never posted late. How many done."""
     if not can_post():
         return 0
     done = 0
     for key, job in list(_read(root, JOBS).items()):
-        if (job or {}).get("state") == "queued" and _claim(root, key, "posting"):
-            _do(root, store, key, job)
+        if (job or {}).get("state") != "queued":
+            continue
+        taken = _claim(root, key, "posting", fresh=HANDOFF_WAIT)
+        if taken is not None:
+            _do(root, key, taken, float(taken.get("at") or _clock()) + WORKER_S - RESCUE_S)
             done += 1
+        elif _claim(root, key, "expired") is not None:
+            _cards(root, str(job.get("title") or ""), "no Dashboard took the cards on")
     return done
 
 
-def _send(root: Path, store, made: dict, title: str, why: str) -> int:
+def _send(root: Path, store, made: dict, targets: list) -> int:
     """The notification, to the phones that haven't muted Mr. Frog, and a trace of how it went."""
     from . import core, trace
-    targets = store.unmuted(store.devices, "b:" + BOT)
     sent = core.Pusher(store).send(targets, made) if targets else 0
-    trace.write(root, {"route": "loud" if sent else "failed", "code": "errand", "titles": [title],
-                       "note": made.get("m") or "", "gated": False, "profile": BOT,
-                       "cards": "posted" if not why else f"none: {why}"})
-    if why:
-        log.info("redde-push: an arrival notice went without cards: %s", why)
+    trace.write(root, {"route": "loud" if sent else "failed", "code": "errand", "titles": [made.get("t", "")],
+                       "note": made.get("m") or "", "gated": False, "profile": BOT})
     return sent
 
 
-def _do(root: Path, store, key: str, job: dict, mine: str = "posting") -> int:
-    """One job, claimed (`mine`, its state now): the prompt into the chat (when there is a chat and
-    parcels), then the notification, whatever came of the prompt. Sent only once the job moves on
-    from `mine` to "sending" here: a job another process took over meanwhile isn't sent twice."""
-    why = job.get("why") or ""
-    if not why:
-        ok, why = post(root, job["chat"], job["prompt"])
-    if _claim(root, key, "sending", states=(mine,)) is None:
-        log.info("redde-push: an arrival notice was sent by the other process meanwhile")
-        return 0
-    sent = _send(root, store, job["note"], job["title"], why)
-    _settle(root, key, sent, why)
-    return sent
+def _start(run) -> threading.Thread:
+    """The cards' worker: a daemon thread (it never holds a process open at exit), one an arrival."""
+    thread = threading.Thread(target=run, name="redde-push-arrival-cards", daemon=True)
+    thread.start()
+    return thread
+
+
+def follow(root: Path, key: str) -> None:
+    """The cards' worker, off the loop's thread, ended by `WORKER_S` from its start whatever
+    happens. In the Dashboard's process: the job, claimed and done here (`post`). Elsewhere, or when
+    the watcher took it first: the job watched, to trace one no Dashboard took on in HANDOFF_WAIT
+    (it then never will: `expired`) or one it took and never finished (`abandoned`)."""
+    try:
+        start = _clock()
+        until = start + WORKER_S
+        title = str((_read(root, JOBS).get(key) or {}).get("title") or "")
+        if can_post():
+            taken = _claim(root, key, "posting", fresh=HANDOFF_WAIT)
+            if taken is not None:
+                _do(root, key, taken, until - RESCUE_S)
+                return
+        handoff = min(start + HANDOFF_WAIT, until)
+        while _clock() < handoff and (_read(root, JOBS).get(key) or {}).get("state") == "queued":
+            _sleep(POLL)
+        if _claim(root, key, "expired") is not None:
+            _cards(root, title, "no Dashboard took the cards on")
+            return
+        while _clock() < until and (_read(root, JOBS).get(key) or {}).get("state") == "posting":
+            _sleep(POLL)
+        if _claim(root, key, "abandoned", states=("posting",)) is not None:
+            _cards(root, title, "the Dashboard didn't finish it")
+    except Exception:
+        log.debug("redde-push: an arrival's cards failed", exc_info=True)
+
+
+def _queue(home: Path, errand: dict, now: float, towns: tuple[str, ...], title: str, sent: int) -> None:
+    """The cards, after the notification: a job and its worker, or a trace line saying why none.
+    No wait here: a few file reads, then the worker's thread does the rest."""
+    if not sent:
+        return _cards(home, title, "the notification didn't go, so no cards")
+    if not _parcels(errand, now):
+        return _cards(home, title, "no parcels at this place, so no cards")
+    chat = find_chat(home)
+    if chat is None:
+        return _cards(home, title, f"no Bot Chat for {BOT_NAME} (the {BOT} profile)")
+    if not (can_post() or alive(home)):
+        return _cards(home, title, "no Dashboard process to post the cards")
+    key = uuid.uuid4().hex[:12]
+    with _locked(home, JOBS) as jobs:
+        for old in [k for k, v in jobs.items() if _clock() - float((v or {}).get("at") or 0) > KEEP_S]:
+            jobs.pop(old, None)
+        jobs[key] = {"state": "queued", "at": _clock(), "chat": chat, "title": title,
+                     "prompt": prompt_for(errand, now, towns)}
+    _start(lambda: follow(home, key))
 
 
 def arrive(home: Path, store, errand: dict, dist: float | None = None, now: float | None = None) -> bool:
-    """places.arrive with the switch on: the prompt in Mr. Frog's chat, then the one notification.
-    Whether the notification went (False, and nothing done, with no phone to send it to)."""
+    """places.arrive with the switch on: the one notification FIRST, at once, with no wait of any
+    kind; then the cards in Mr. Frog's chat, best effort, on a worker thread (`_queue`, `follow`),
+    nothing sent when they are done. Whether the notification went (False, and nothing done, with
+    no phone to send it to), as before."""
     from . import trace
     now = time.time() if now is None else now
     towns = _towns(home)
     made = note_for(errand, dist, now, towns)
-    if not store.unmuted(store.devices, "b:" + BOT):
-        trace.write(home, {"route": "failed", "code": "errand", "titles": [made.get("t", "")],
+    title = made.get("t", "")
+    targets = store.unmuted(store.devices, "b:" + BOT)
+    if not targets:
+        trace.write(home, {"route": "failed", "code": "errand", "titles": [title],
                            "note": "no phone to notify", "gated": False, "profile": BOT})
         return False
-    chat, why = None, ""
-    if not _parcels(errand, now):
-        why = "no parcels at this place, so no cards"
-    else:
-        chat = find_chat(home)
-        if chat is None:
-            why = f"no Bot Chat for {BOT_NAME} (the {BOT} profile)"
-    key = uuid.uuid4().hex[:12]
-    job = {"state": "queued", "at": _clock(), "chat": chat or "", "why": why, "title": made.get("t", ""),
-           "note": made, "prompt": prompt_for(errand, now, towns) if chat else ""}
-    if why or not (can_post() or alive(home)):
-        # Nothing for a Dashboard to do, or none to do it: the notification alone, now.
-        if not why:
-            why = "no Dashboard process to post the cards"
-        return bool(_send(home, store, made, job["title"], why))
-    with _locked(home, JOBS) as jobs:
-        for old in [k for k, v in jobs.items() if _clock() - float((v or {}).get("at") or 0) > KEEP_S]:
-            jobs.pop(old, None)
-        jobs[key] = job
-    if can_post() and _claim(home, key, "posting"):
-        return bool(_do(home, store, key, job))   # (this process is the Dashboard: done here)
-    deadline = _clock() + HANDOFF_WAIT
-    while _clock() < deadline:
-        _sleep(POLL)
-        state = (_read(home, JOBS).get(key) or {}).get("state")
-        if state != "queued":
-            break
-    taken = _claim(home, key, "alone")
-    if taken is not None:
-        return bool(_do(home, store, key, {**taken, "why": "no Dashboard took the cards on"}, mine="alone"))
-    # The Dashboard has it: its prompt, then its notification.
-    deadline = _clock() + BUSY_WAIT + TURN_WAIT + RESCUE_S
-    while _clock() < deadline:
-        found = _read(home, JOBS).get(key) or {}
-        if found.get("state") == "done":
-            return bool(found.get("sent"))
-        _sleep(POLL)
-    # Still not sent, long past the Dashboard's own deadlines: it has gone (a restart). Sent here,
-    # unless it is sending right now.
-    rescued = _claim(home, key, "rescued", states=("posting",))
-    if rescued is not None:
-        return bool(_do(home, store, key, {**rescued, "why": "the Dashboard didn't finish it"}, mine="rescued"))
-    return True   # (being sent by the Dashboard)
+    sent = _send(home, store, made, targets)
+    try:
+        _queue(home, errand, now, towns, title, sent)
+    except Exception:
+        log.debug("redde-push: an arrival's cards failed", exc_info=True)
+    return bool(sent)

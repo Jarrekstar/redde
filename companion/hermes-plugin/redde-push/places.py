@@ -80,8 +80,9 @@ check-off cards (`cards_for`, Do It ticks the item off) go beside it as an ideas
 
 **In Mr. Frog's chat** (2026-12-15, "push plus cards", default): the above only with
 REDDE_ARRIVAL_BOTCHAT=off. Otherwise `arrive` hands the notice to botchat.py: ONE notification,
-Mr. Frog's, whose tap opens his Bot Chat, where a hidden prompt has had him post one Collected /
-Later card per parcel; the title says the place's everyday name ("Tesco"). Visits, the cooldown and
+Mr. Frog's, sent at once, whose tap opens his Bot Chat; a hidden prompt then has him post one
+Collected / Later card per parcel there, best effort, never holding the notification; the title
+says the place's everyday name ("Tesco"). Visits, the cooldown and
 the triggers above are unchanged: `arrive` still says only whether the notification went.
 """
 from __future__ import annotations
@@ -1287,7 +1288,7 @@ def arrive(home: Path, store, errand: dict, dist: float | None = None, now: floa
     buzz a visit. Whether the notice went.
 
     Fork, 2026-12-15 ("push plus cards"): by default the notice is Mr. Frog's instead (botchat.py:
-    one notification whose tap opens his Bot Chat, where he has just posted a card per parcel); the
+    one notification, sent at once, whose tap opens his Bot Chat, where his cards follow); the
     above only with REDDE_ARRIVAL_BOTCHAT=off."""
     from . import botchat
     if botchat.on(home):

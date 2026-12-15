@@ -62,11 +62,13 @@ Fork-only modules: `gate.py` (gate + budget), `trace.py` (receipts), `receipts.p
 - `REDDE_ARRIVAL_BOTCHAT` (default on; `off` in the process environment or any profile's `.env`):
   the arrival notice at a place with parcels waiting (`places.arrive`, `botchat.py`, 2026-12-15
   "push plus cards"). On: ONE notification, Mr. Frog's (`k` routine, `p` mr-frog, `d` Mr. Frog,
-  `l` now, no `x`/`i`/`o`/`s`/`z`), whose tap opens his Bot Chat, sent after a hidden prompt has had
-  him post one Collected / Later card per parcel there; the title says the place's everyday name
-  ("Tesco"), the body every code. No Bot Chat, a busy chat, a failed or slow turn, or no Dashboard
-  process: the notification alone, the reason in the plugin's trace (`redde-push/trace.jsonl`, its
-  `cards` field) and the log. Costs one model
+  `l` now, no `x`/`i`/`o`/`s`/`z`), whose tap opens his Bot Chat, sent AT ONCE from `arrive` (no
+  wait of any kind: a notice about a place is never held); the title says the place's everyday
+  name ("Tesco"), the body every code. Then, best effort and off the loop's thread (one daemon
+  worker an arrival, hard deadline `WORKER_S`), a hidden prompt has him post one Collected / Later
+  card per parcel there; the tap may beat them by seconds. Nothing more is ever sent for it: no Bot
+  Chat, a busy chat, a failed, refused or slow turn, or no Dashboard process only leave a `cards`
+  line in the plugin's trace (`redde-push/trace.jsonl`, route `cards`) and the log. Costs one model
   call an arrival and one a card tap. Off: the briefing-style note and the quiet check-off ideas
   note, exactly as before.
 - `REDDE_PLACE_APPROACH` (default on): the approach notice within 400 m (`places.py`).

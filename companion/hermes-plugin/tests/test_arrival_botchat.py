@@ -1,10 +1,12 @@
 """python3 scripts/fork-tests.py -p 'test_arrival_botchat.py'
 
 The arrival notice in Mr. Frog's Bot Chat (fork, redde-push/botchat.py, 2026-12-15, "push plus
-cards"): near a place with parcels waiting, ONE notification (the codes in its words) whose tap opens
-Mr. Frog's Bot Chat, where, before it goes, he has posted a line and one Collected / Later card per
-parcel, told by a hidden prompt. Hermes's Dashboard session methods are a fake here (`FakeServer`, as
-test_work.py has them), the gateway's API too (`fake_ask`, its /v1/runs), the relay is `core.push`.
+cards", push first): near a place with parcels waiting, ONE notification (the codes in its words)
+whose tap opens Mr. Frog's Bot Chat, sent AT ONCE from `arrive`; the cards (a hidden prompt has him
+post a line and one Collected / Later card per parcel) follow, best effort, on a worker thread,
+and nothing is sent when they are done. Hermes's Dashboard session methods are a fake here
+(`FakeServer`, as test_work.py has them), the gateway's API too (`fake_ask`, its /v1/runs), the
+relay is `core.push`, the clock is fake and every wait is recorded with its thread.
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -35,6 +38,8 @@ from test_parcels import ALZA_BODY, ALZA_MSG, FOXPOST_FWD_BODY, FOXPOST_FWD_MSG,
 
 TESCO = {"n": "Tesco Budaörs", "lat": 47.4543, "lon": 18.9511, "a": "2040 Budaörs, Kinizsi út 1-3."}
 CHAT = "20261215_bot_chat"
+START = 1_800_000_000.0
+LOOP = threading.main_thread().name   # the loop's thread, as far as these tests go
 
 
 def errand(*items, place=TESCO) -> dict:
@@ -56,7 +61,9 @@ def bot_chat(root: Path, sessions=((CHAT, "Bot Chat", 0, None),)) -> None:
 
 class Base(unittest.TestCase):
     """A main home with one phone paired and Mr. Frog's Bot Chat; time is a fake clock that a wait
-    moves on, and a wait is when the scripted turn happens (`self.turn`)."""
+    moves on, and a wait is when the scripted turn happens (`self.turn`). The cards' worker
+    (botchat._start) is a real daemon thread, recorded; `arrive` runs it to its end after the call
+    has returned (`self.defer`: not started until then, so what `arrive` alone did can be looked at)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -73,8 +80,11 @@ class Base(unittest.TestCase):
         push = mock.patch.object(core, "push", side_effect=self._push)
         push.start()
         self.addCleanup(push.stop)
-        self.clock = [1_800_000_000.0]
-        for name, value in (("_clock", lambda: self.clock[0]), ("_sleep", self._sleep)):
+        self.clock = [START]
+        self.waits: list[str] = []     # the thread of every wait
+        self.workers: list = []        # the cards' workers started
+        self.defer = False
+        for name, value in (("_clock", lambda: self.clock[0]), ("_sleep", self._sleep), ("_start", self._start)):
             patcher = mock.patch.object(botchat, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -84,19 +94,38 @@ class Base(unittest.TestCase):
         self.turn = "answers"   # what Mr. Frog's turn does: answers, fails, hangs
         self.on_sleep = []      # what else happens on a wait (the other process)
         self.server = None
+        self.marked_at_submit = None
 
     def _push(self, device, words, **_):
         self.events.append(("push", words.get("t")))
         self.pushed.append(dict(words))
         return {"apns": 200}
 
+    def _start(self, run):
+        thread = threading.Thread(target=run, name="redde-push-arrival-cards", daemon=True)
+        self.workers.append(thread)
+        if not self.defer:
+            thread.start()
+        return thread
+
+    def run_workers(self):
+        """The cards' workers, started (when deferred) and waited for: each ends by itself."""
+        for thread in self.workers:
+            if thread.ident is None:
+                thread.start()
+            thread.join(60)
+            self.assertFalse(thread.is_alive(), "the worker ends by itself (its hard deadline)")
+            self.assertTrue(thread.daemon)
+
     def _sleep(self, seconds):
+        self.waits.append(threading.current_thread().name)
         self.clock[0] += seconds
         for step in list(self.on_sleep):
             step()
         if self.server is None:
             return
-        for sid, record in self.server._sessions.items():
+        server = self.server
+        for sid, record in list(server._sessions.items()):
             if record.get("running") and record.get("session_key") == CHAT and not record.get("seen"):
                 record["seen"] = True
                 if self.turn == "hangs":
@@ -118,6 +147,7 @@ class Base(unittest.TestCase):
 
         def submit(rid, params):
             self.events.append(("submit", params.get("display_kind")))
+            self.marked_at_submit = botchat.mark_of(self.root, CHAT)
             return original(rid, params)
         self.server._methods["prompt.submit"] = submit
         sys.modules["tui_gateway.server"] = self.server
@@ -138,14 +168,56 @@ class Base(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def beat(self):
+        """A Dashboard alive: its loop beat just now."""
+        with botchat._locked(self.root, botchat.BEAT) as seen:
+            seen["at"] = self.clock[0]
+
     def submits(self):
         return [p for n, p, _ in (self.server.calls if self.server else []) if n == "prompt.submit"]
 
     def arrive(self, e=None):
-        return places.arrive(self.root, self.store, e or errand(parcel_item(**ALZA), parcel_item(**FOX)), None, NOW)
+        """places.arrive as the loop calls it, on the loop's thread, which never waits; then the
+        cards' worker, run to its end. What `arrive` had done when it returned: `self.returned`."""
+        before = self.clock[0]
+        went = places.arrive(self.root, self.store, e or errand(parcel_item(**ALZA), parcel_item(**FOX)), None, NOW)
+        self.returned = {"went": went, "pushed": len(self.pushed), "events": [k for k, _ in self.events],
+                         "clock": self.clock[0] - before}
+        self.assertEqual(self.clock[0], before, "arrive() itself never waits")
+        if went:
+            self.assertGreaterEqual(self.returned["pushed"], 1, "the notification has gone when arrive() returns")
+        self.run_workers()
+        self.assertNotIn(LOOP, self.waits, "no wait on the loop's thread")
+        for name, _, thread in (self.server.calls if self.server else []):
+            self.assertNotEqual(thread, LOOP, f"{name} was called on the loop's thread")
+        return went
 
     def traced(self):
         return [r for r in trace.read(self.root) if r.get("code") == "errand"]
+
+    def cards(self) -> str:
+        """The cards' outcome as the trace says it: one `cards` line an arrival."""
+        lines = [r["cards"] for r in self.traced() if r.get("route") == "cards"]
+        self.assertEqual(len(lines), 1, f"one cards line an arrival: {lines}")
+        return lines[0]
+
+    def one_push_first(self):
+        kinds = [k for k, _ in self.events]
+        self.assertEqual(len(self.pushed), 1, "one notification an arrival")
+        self.assertEqual(kinds.count("push"), 1)
+        self.assertEqual(kinds[0], "push", "the notification before anything else")
+
+    def replies_pushed(self):
+        """The plugin's reply notifications, as `_on_reply` hands them on (patched `_state`)."""
+        self.reply_pushes = []
+        fake = types.SimpleNamespace(submit=lambda kind, session, platform, **kw:
+                                     self.reply_pushes.append((kind, kw.get("body"))) or 1)
+        turns = types.SimpleNamespace(ended=lambda s: None, reply_is_of_a_task=lambda s: False)
+        waiting = types.SimpleNamespace(forget=lambda s: None)
+        for patcher in (mock.patch.object(plugin, "_state", return_value=(self.store, fake)),
+                        mock.patch.object(plugin, "_watchers", return_value=(turns, waiting))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
 
 class Words(unittest.TestCase):
@@ -160,6 +232,12 @@ class Words(unittest.TestCase):
                      "Later: say so in a few words and leave it open; do nothing else",
                      "don't repeat the codes", "They don't see this note"):
             self.assertIn(must, said)
+
+    def test_the_prompt_says_the_notification_has_gone_already(self):
+        said = botchat.prompt_for(errand(parcel_item(**ALZA)), NOW)
+        self.assertIn("Redde has already sent them one notification with the codes", said)
+        self.assertIn("its tap opens this chat, so your cards should simply be here", said)
+        self.assertNotIn("once you have answered", said)
 
     def test_the_prompt_carries_no_id(self):
         item = {**parcel_item(**ALZA), "id": "it_8f3a2c", "list_id": "lst_77ab"}
@@ -206,6 +284,7 @@ class Words(unittest.TestCase):
             self.assertNotIn(absent, made)
         self.assertLessEqual(len(made["t"]), 80)
         self.assertLessEqual(len(made["b"]), core.BODY_LIMIT)
+        self.assertLessEqual(core.BODY_LIMIT, 500)
         many = errand(*[parcel_item(**{**ALZA, "code_display": f"{n}" * 90}) for n in range(5)])
         made = botchat.note_for(many, None, NOW)
         self.assertLessEqual(len(made["t"]), 80)
@@ -216,6 +295,11 @@ class Words(unittest.TestCase):
             self.assertTrue(botchat.on(Path(d)))
             (Path(d) / ".env").write_text("REDDE_ARRIVAL_BOTCHAT=off\n")
             self.assertFalse(botchat.on(Path(d)))
+
+    def test_the_worker_deadline_covers_every_wait(self):
+        self.assertGreaterEqual(botchat.WORKER_S, botchat.HANDOFF_WAIT + botchat.BUSY_WAIT + botchat.TURN_WAIT
+                                + botchat.RESCUE_S)
+        self.assertGreaterEqual(botchat.MARK_S, 600, "a late answer, up to 10 minutes on, is still his")
 
 
 class FindingTheChat(unittest.TestCase):
@@ -239,70 +323,95 @@ class InTheDashboard(Base):
         bot_chat(self.root)
         self.dashboard()
 
-    def test_one_hidden_prompt_then_one_notification(self):
+    def test_the_push_goes_first_then_one_hidden_prompt_and_nothing_after(self):
+        self.defer = True
         self.assertTrue(self.arrive())
+        self.assertEqual(self.returned["events"], ["push"], "arrive() had sent the push, and submitted nothing")
+        self.assertEqual(len(self.workers), 1, "one worker an arrival")
+        self.assertNotEqual(self.workers[0].name, LOOP)
         submits = self.submits()
         self.assertEqual(len(submits), 1, "one prompt an arrival, not one a parcel")
         self.assertEqual(submits[0]["display_kind"], "hidden")
         self.assertEqual(submits[0]["text"], botchat.prompt_for(errand(parcel_item(**ALZA), parcel_item(**FOX)), NOW))
         resume = next(p for n, p, _ in self.server.calls if n == "session.resume")
         self.assertEqual((resume["session_id"], resume["profile"]), (CHAT, "mr-frog"))
-        self.assertEqual([e[0] for e in self.events], ["submit", "reply", "push"], "the notification after his turn")
-        self.assertEqual(len(self.pushed), 1)
+        self.assertEqual([k for k, _ in self.events], ["push", "submit", "reply"], "nothing sent when his turn ends")
+        self.one_push_first()
         made = self.pushed[0]
         self.assertEqual({k: made[k] for k in ("k", "p", "d", "t", "b", "l")},
                          {"k": "routine", "p": "mr-frog", "d": "Mr. Frog", "t": "📦 2 parcels waiting at Tesco",
                           "b": "Alza locker: 795 591\nFOXPOST: 222581511", "l": "now"})
         for absent in ("x", "i", "o", "s", "z"):
             self.assertNotIn(absent, made)
-        self.assertEqual(self.traced()[-1]["cards"], "posted")
+        self.assertEqual(self.cards(), "posted")
+        loud = [r for r in self.traced() if r.get("route") == "loud"]
+        self.assertEqual(len(loud), 1)
+        self.assertTrue(set(self.waits) <= {"redde-push-arrival-cards"}, self.waits)
+
+    def test_a_turn_that_never_ends_arrive_has_returned_with_the_push(self):
+        self.turn = "hangs"
+        self.defer = True
+        self.replies_pushed()
+        self.assertTrue(self.arrive())
+        self.assertEqual((self.returned["went"], self.returned["pushed"], self.returned["clock"]), (True, 1, 0))
+        self.one_push_first()
+        self.assertIn("hadn't answered", self.cards())
+        self.assertLessEqual(self.clock[0] - START, botchat.WORKER_S + botchat.POLL, "the worker's hard deadline")
+        # His answer, late (9 minutes after the prompt): not pushed, once; a later reply is.
+        self.clock[0] = START + 540
+        plugin._on_reply(session_id=CHAT, platform="desktop", turn_id="t-hidden", assistant_response="Here you go.")
+        self.assertEqual(self.reply_pushes, [], "his late answer to the hidden prompt: no reply notification")
+        plugin._on_reply(session_id=CHAT, platform="desktop", turn_id="t2", assistant_response="Ticked off the Alza one.")
+        self.assertEqual(self.reply_pushes, [("reply", "Ticked off the Alza one.")], "one reply only: the next pushes")
+        self.assertEqual(len(self.pushed), 1)
+
+    def test_the_reply_mark_is_there_before_the_submit(self):
+        self.assertTrue(self.arrive())
+        self.assertEqual(self.marked_at_submit, "waiting", "marked before the prompt goes in")
 
     def test_his_answer_is_not_pushed_as_a_reply_but_his_next_one_is(self):
-        submitted = []
-        fake = types.SimpleNamespace(submit=lambda kind, session, platform, **kw: submitted.append((kind, kw.get("body"))) or 1)
-        turns = types.SimpleNamespace(ended=lambda s: None, reply_is_of_a_task=lambda s: False)
-        waiting = types.SimpleNamespace(forget=lambda s: None)
-        with mock.patch.object(plugin, "_state", return_value=(self.store, fake)), \
-                mock.patch.object(plugin, "_watchers", return_value=(turns, waiting)):
-            self.assertTrue(self.arrive())
-            self.assertEqual(submitted, [], "the answer to the hidden prompt: no reply notification")
-            plugin._on_reply(session_id=CHAT, platform="desktop", turn_id="t2", assistant_response="Ticked off the Alza one.")
-            self.assertEqual(submitted, [("reply", "Ticked off the Alza one.")], "a later reply pushes as ever")
+        self.replies_pushed()
+        self.assertTrue(self.arrive())
+        self.assertEqual(self.reply_pushes, [], "the answer to the hidden prompt: no reply notification")
+        plugin._on_reply(session_id=CHAT, platform="desktop", turn_id="t2", assistant_response="Ticked off the Alza one.")
+        self.assertEqual(self.reply_pushes, [("reply", "Ticked off the Alza one.")], "a later reply pushes as ever")
         self.assertEqual(len(self.pushed), 1)
 
-    def test_a_failed_turn_still_sends_the_notice_and_no_failure_note(self):
+    def test_a_failed_turn_no_failure_note_no_second_push(self):
         self.turn = "fails"
-        submitted = []
-        fake = types.SimpleNamespace(submit=lambda kind, session, platform, **kw: submitted.append(kind) or 1)
-        with mock.patch.object(plugin, "_state", return_value=(self.store, fake)):
-            self.assertTrue(self.arrive())
-        self.assertEqual(submitted, [], "no 'the turn ended with an error' for his hidden turn")
-        self.assertEqual(len(self.pushed), 1)
+        self.replies_pushed()
+        self.assertTrue(self.arrive())
+        self.assertEqual(self.reply_pushes, [], "no 'the turn ended with an error' for his hidden turn")
+        self.one_push_first()
         self.assertEqual(self.pushed[0]["p"], "mr-frog")
-        self.assertIn("turn failed", self.traced()[-1]["cards"])
+        self.assertIn("turn failed", self.cards())
 
-    def test_a_turn_that_runs_too_long_sends_the_notice_once(self):
-        self.turn = "hangs"
-        self.assertTrue(self.arrive())
-        self.assertEqual(len(self.pushed), 1)
-        self.assertIn("hadn't answered", self.traced()[-1]["cards"])
-        self.assertGreaterEqual(self.clock[0] - 1_800_000_000.0, botchat.TURN_WAIT)
-        # His answer, late: still not pushed as a reply.
-        self.assertTrue(botchat.quiet_reply(self.root, CHAT))
-
-    def test_a_busy_chat_is_waited_on_then_left(self):
+    def test_a_busy_chat_no_wait_in_arrive_and_no_prompt(self):
         self.server._sessions["live"] = {"session_key": CHAT, "running": True, "seen": True}
+        self.defer = True
         self.assertTrue(self.arrive())
+        self.assertEqual(self.returned["events"], ["push"])
         self.assertEqual(self.submits(), [], "never into a running turn: he would hear it twice")
-        self.assertEqual(len(self.pushed), 1)
-        self.assertIn("busy", self.traced()[-1]["cards"])
+        self.one_push_first()
+        self.assertIn("busy", self.cards())
+        self.assertIn("redde-push-arrival-cards", self.waits, "the busy wait is the worker's")
+
+    def test_a_busy_chat_past_any_wait_the_hard_deadline_holds(self):
+        self.server._sessions["live"] = {"session_key": CHAT, "running": True, "seen": True}
+        with mock.patch.object(botchat, "BUSY_WAIT", 10 ** 6), mock.patch.object(botchat, "TURN_WAIT", 10 ** 6):
+            self.assertTrue(self.arrive())
+        self.assertLessEqual(self.clock[0] - START, botchat.WORKER_S + botchat.POLL)
+        self.one_push_first()
+        self.assertIn("busy", self.cards())
 
     def test_a_prompt_hermes_refuses(self):
         self.server.refuse.add("prompt.submit")
         self.assertTrue(self.arrive())
-        self.assertEqual(len(self.pushed), 1)
-        self.assertIn("couldn't go into", self.traced()[-1]["cards"])
+        self.one_push_first()
+        self.assertIn("couldn't go into", self.cards())
         self.assertEqual(botchat.mark_of(self.root, CHAT), "", "no mark left behind")
+        line = trace.said([r for r in self.traced() if r.get("route") == "cards"][0])
+        self.assertIn("(cards: none: the prompt couldn't go into Mr. Frog's chat", line, "/redde-push why says it")
 
     def test_more_than_four_parcels_two_card_calls(self):
         five = errand(*[parcel_item(**{**ALZA, "code": f"79559{n}", "code_display": f"795 59{n}"}) for n in range(5)])
@@ -315,35 +424,46 @@ class InTheDashboard(Base):
     def test_no_phone_nothing_at_all(self):
         self.store.remove("dev")
         self.assertFalse(self.arrive())
-        self.assertEqual((self.submits(), self.pushed), ([], []))
+        self.assertEqual((self.submits(), self.pushed, self.workers), ([], [], []))
         self.assertEqual(self.traced()[-1]["note"], "no phone to notify")
 
     def test_mr_frog_muted_on_the_phone_nothing(self):
         self.store.set_mutes(["dev"], {"b:mr-frog": 0})
         self.assertFalse(self.arrive())
-        self.assertEqual((self.submits(), self.pushed), ([], []))
+        self.assertEqual((self.submits(), self.pushed, self.workers), ([], [], []))
+
+    def test_the_push_did_not_go_no_cards(self):
+        def down(device, words, **_):
+            self.events.append(("push-failed", words.get("t")))
+            raise RuntimeError("relay down")
+        with mock.patch.object(core, "push", side_effect=down), mock.patch.object(core.time, "sleep"):
+            self.assertFalse(self.arrive(), "as before: False, so the place stays armed")
+        self.assertEqual((self.submits(), self.workers), ([], []), "no prompt for a notice that didn't go")
+        self.assertIn("didn't go", self.cards())
 
     def test_a_job_is_done_once(self):
         self.assertTrue(self.arrive())
         self.assertEqual(botchat.drain(self.root, self.store), 0, "nothing left for the watcher")
+        self.assertEqual(len(self.submits()), 1)
         self.assertEqual(len(self.pushed), 1)
 
 
 class NoChat(Base):
-    def test_no_bot_chat_the_notice_alone(self):
+    def test_no_bot_chat_the_notice_alone_and_no_worker(self):
         self.dashboard()
         self.assertTrue(self.arrive())
-        self.assertEqual(self.submits(), [])
+        self.assertEqual((self.submits(), self.workers), ([], []))
         self.assertEqual([n["p"] for n in self.pushed], ["mr-frog"])
-        self.assertIn("no Bot Chat", self.traced()[-1]["cards"])
+        self.assertIn("no Bot Chat", self.cards())
 
     def test_a_shopping_errand_no_prompt(self):
         bot_chat(self.root)
         self.dashboard()
         milk = {"list": "Groceries", "id": "1", "text": "milk", "kind": "shopping"}
         self.assertTrue(self.arrive(errand(milk, place={"n": "Spar, Érd", "lat": 47.39, "lon": 18.9})))
-        self.assertEqual(self.submits(), [])
+        self.assertEqual((self.submits(), self.workers), ([], []))
         self.assertEqual([(n["p"], n["t"], n["b"]) for n in self.pushed], [("mr-frog", "🛒 At Spar", "milk")])
+        self.assertIn("no parcels", self.cards())
 
 
 class FromTheGateway(Base):
@@ -353,24 +473,6 @@ class FromTheGateway(Base):
         super().setUp()
         bot_chat(self.root)
         self.gateway()
-
-    def test_no_dashboard_alive_the_notice_alone_now_and_no_api_run(self):
-        self.assertTrue(self.arrive())
-        self.assertEqual([n["p"] for n in self.pushed], ["mr-frog"])
-        self.assertEqual(self.asked, [], "never /v1/runs: its input would show in the chat")
-        self.assertIn("no Dashboard process", self.traced()[-1]["cards"])
-        self.assertEqual(self.clock[0], 1_800_000_000.0, "and no wait")
-
-    def test_the_dashboard_takes_it_on_and_sends_the_one_notice(self):
-        self.on_sleep.append(self.dashboard_process)
-        with botchat._locked(self.root, botchat.BEAT) as seen:
-            seen["at"] = self.clock[0]
-        self.assertTrue(self.arrive())
-        self.assertEqual(self.asked, [])
-        self.assertEqual(len(self.submits()), 1)
-        self.assertEqual(self.submits()[0]["display_kind"], "hidden")
-        self.assertEqual([e[0] for e in self.events], ["submit", "reply", "push"])
-        self.assertEqual(len(self.pushed), 1)
 
     def dashboard_process(self):
         """The other process's watcher, a moment later: the Dashboard, draining the jobs."""
@@ -386,9 +488,28 @@ class FromTheGateway(Base):
             sys.modules["gateway.run"] = gateway
             self._in_dashboard = False
 
-    def test_a_dashboard_that_claims_it_then_goes_is_rescued_once(self):
-        with botchat._locked(self.root, botchat.BEAT) as seen:
-            seen["at"] = self.clock[0]
+    def test_no_dashboard_alive_the_notice_alone_now_and_no_api_run(self):
+        self.assertTrue(self.arrive())
+        self.assertEqual([n["p"] for n in self.pushed], ["mr-frog"])
+        self.assertEqual(self.asked, [], "never /v1/runs: its input would show in the chat")
+        self.assertIn("no Dashboard process", self.cards())
+        self.assertEqual((self.clock[0], self.workers, self.waits), (START, [], []), "and no wait anywhere")
+
+    def test_the_dashboard_takes_it_on_after_the_push(self):
+        self.on_sleep.append(self.dashboard_process)
+        self.beat()
+        self.defer = True
+        self.assertTrue(self.arrive())
+        self.assertEqual(self.returned["events"], ["push"])
+        self.assertEqual(self.asked, [])
+        self.assertEqual(len(self.submits()), 1)
+        self.assertEqual(self.submits()[0]["display_kind"], "hidden")
+        self.assertEqual([k for k, _ in self.events], ["push", "submit", "reply"])
+        self.one_push_first()
+        self.assertEqual(self.cards(), "posted")
+
+    def test_a_dashboard_that_claims_it_then_goes(self):
+        self.beat()
 
         def claims_and_dies():   # (the Dashboard claims the job, then is restarted)
             for key, job in botchat._read(self.root, botchat.JOBS).items():
@@ -396,21 +517,39 @@ class FromTheGateway(Base):
                     botchat._claim(self.root, key, "posting")
         self.on_sleep.append(claims_and_dies)
         self.assertTrue(self.arrive())
-        self.assertEqual(len(self.pushed), 1)
-        self.assertIn("didn't finish", self.traced()[-1]["cards"])
-        # The Dashboard, back, finishing the turn it had begun: it sends nothing more.
+        self.one_push_first()
+        self.assertIn("didn't finish", self.cards())
+        self.assertLessEqual(self.clock[0] - START, botchat.WORKER_S + botchat.POLL, "the worker's hard deadline")
+        # The Dashboard, slow rather than gone, finishing its turn after all: nothing more is sent
+        # or traced, and no second prompt.
         (key, job), = botchat._read(self.root, botchat.JOBS).items()
-        self.assertEqual(botchat._do(self.root, self.store, key, {**job, "why": "late"}, mine="posting"), 0)
+        self.assertFalse(botchat._finish(self.root, key, job, ""))
+        self.dashboard_process()
+        self.assertEqual(self.submits(), [], "never a second prompt")
         self.assertEqual(len(self.pushed), 1, "never twice")
+        self.cards()
 
     def test_a_dashboard_that_never_takes_it_on(self):
-        with botchat._locked(self.root, botchat.BEAT) as seen:
-            seen["at"] = self.clock[0]
+        self.beat()
         self.assertTrue(self.arrive())
-        self.assertEqual(len(self.pushed), 1)
-        self.assertIn("no Dashboard took", self.traced()[-1]["cards"])
-        self.assertEqual(botchat.drain(self.root, self.store), 0)
+        self.one_push_first()
+        self.assertIn("no Dashboard took", self.cards())
+        self.assertLessEqual(self.clock[0] - START, botchat.HANDOFF_WAIT + botchat.POLL)
+        self.dashboard_process()
+        self.assertEqual(self.submits(), [], "the cards never come late")
         self.assertEqual(len(self.pushed), 1, "never twice")
+
+    def test_a_job_left_behind_by_a_restarted_gateway_is_never_posted_late(self):
+        self.beat()
+        self.defer = True
+        went = places.arrive(self.root, self.store, errand(parcel_item(**ALZA)), None, NOW)
+        self.assertTrue(went)
+        self.workers.clear()   # (the gateway restarts: its worker is gone with it)
+        self.clock[0] += botchat.HANDOFF_WAIT + 5
+        self.dashboard_process()
+        self.assertEqual(self.submits(), [], "stale: no cards minutes after the notice")
+        self.assertIn("no Dashboard took", self.cards())
+        self.one_push_first()
 
 
 class TheVisitStaysAsItWas(Base):
@@ -429,8 +568,11 @@ class TheVisitStaysAsItWas(Base):
     def visit(self, now):
         places.offer(self.root, "ha:device_tracker.life360_z", TESCO["lat"], TESCO["lon"], accuracy_m=10, at=now - 5,
                      speed=0)
-        return places.visits(self.root, now, asker=lambda h: False,
-                             notify=lambda e, d, n: places.arrive(self.root, self.store, e, d, n))
+        found = places.visits(self.root, now, asker=lambda h: False,
+                              notify=lambda e, d, n: places.arrive(self.root, self.store, e, d, n))
+        self.assertNotIn(LOOP, self.waits)
+        self.run_workers()
+        return found
 
     def test_one_notice_then_the_cooldown(self):
         now = self.clock[0]
@@ -460,12 +602,13 @@ class Off(Base):
         self.dashboard()
         os.environ["REDDE_ARRIVAL_BOTCHAT"] = "off"
         self.assertTrue(self.arrive())
-        self.assertEqual(self.submits(), [])
+        self.assertEqual((self.submits(), self.workers), ([], []))
         loud = [n for n in self.pushed if not n.get("z")]
         self.assertEqual([(n["k"], n["x"], n["i"], n["p"], n["t"]) for n in loud],
                          [("routine", "brief", places.ARRIVAL_JOB, "default", "📦 2 parcels waiting at Tesco Budaörs")],
                          "the old title too: the everyday name is the new path's")
         self.assertEqual([(n["k"], n["z"]) for n in self.pushed if n.get("z")], [("ideas", "drawer")])
+        self.assertEqual([r for r in self.traced() if r.get("route") == "cards"], [])
 
 
 if __name__ == "__main__":
